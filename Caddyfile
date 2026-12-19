@@ -1,0 +1,4 @@
+# Substitua pelo seu subdomínio DuckDNS (ex: magaby-beauty.duckdns.org) ou domínio próprio
+seu-subdominio.duckdns.org {
+    reverse_proxy magaby-bot:8000
+}
