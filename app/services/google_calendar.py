@@ -233,3 +233,58 @@ class GoogleCalendarService:
 
         service = self._get_service()
         service.events().delete(calendarId=self.calendar_id, eventId=event_id).execute()
+
+    def list_events(self, start_date: date, end_date: date) -> list[dict[str, Any]]:
+        """List calendar events between start_date and end_date (inclusive)."""
+        range_start = datetime.combine(start_date, time(0, 0), tzinfo=self.tz)
+        range_end = datetime.combine(end_date, time(23, 59, 59), tzinfo=self.tz)
+
+        if self.mock:
+            events: list[dict[str, Any]] = []
+            for ev in self._mock_events.values():
+                if ev["start"] < range_end and ev["end"] > range_start:
+                    events.append(
+                        {
+                            "id": ev["id"],
+                            "summary": ev.get("summary", "Sem título"),
+                            "description": ev.get("description", ""),
+                            "start_iso": ev["start"].isoformat(),
+                            "end_iso": ev["end"].isoformat(),
+                            "html_link": "",
+                            "source": "mock",
+                        }
+                    )
+            events.sort(key=lambda x: x["start_iso"])
+            return events
+
+        service = self._get_service()
+        result = (
+            service.events()
+            .list(
+                calendarId=self.calendar_id,
+                timeMin=range_start.isoformat(),
+                timeMax=range_end.isoformat(),
+                singleEvents=True,
+                orderBy="startTime",
+            )
+            .execute()
+        )
+        events = []
+        for item in result.get("items", []):
+            if item.get("status") == "cancelled":
+                continue
+            start_dt = self._parse_event_dt(item["start"])
+            end_dt = self._parse_event_dt(item["end"])
+            events.append(
+                {
+                    "id": item.get("id", ""),
+                    "summary": item.get("summary", "Sem título"),
+                    "description": item.get("description", ""),
+                    "location": item.get("location", ""),
+                    "start_iso": start_dt.isoformat(),
+                    "end_iso": end_dt.isoformat(),
+                    "html_link": item.get("htmlLink", ""),
+                    "source": "google_calendar",
+                }
+            )
+        return events

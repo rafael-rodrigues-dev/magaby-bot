@@ -1,12 +1,27 @@
 import logging
+import re
+import unicodedata
 from contextlib import asynccontextmanager
+from datetime import date, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
-from fastapi.responses import PlainTextResponse
-from pydantic import BaseModel
+from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 
-from app.catalog import STUDIO_INFO
+from app.catalog import (
+    FUNNEL_STAGES,
+    SERVICES,
+    STUDIO_INFO,
+    apply_service_item,
+    apply_studio_info,
+    remove_service_item,
+    resolve_services,
+    summarize_services,
+    sync_catalog_from_db,
+)
 from app.config import get_settings
 from app.database import Database
 from app.services.agent import StudioAgent
@@ -24,6 +39,8 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 db = Database(settings.database_path)
+sync_catalog_from_db(db)
+settings.reminder_hours_before = int(STUDIO_INFO["reminder_hours_before"])
 calendar_service = GoogleCalendarService(settings)
 sheets_service = GoogleSheetsService(settings)
 meta_whatsapp_client = WhatsAppClient(settings)
@@ -46,6 +63,10 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(title=f"{STUDIO_INFO['name']} - WhatsApp AI Agent", version="1.0.0", lifespan=lifespan)
 
+STATIC_DIR = Path(__file__).parent / "static"
+STATIC_DIR.mkdir(parents=True, exist_ok=True)
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
 
 def require_admin_key(x_api_key: str = Header(default="")) -> None:
     if not settings.admin_api_key or x_api_key != settings.admin_api_key:
@@ -55,6 +76,124 @@ def require_admin_key(x_api_key: str = Header(default="")) -> None:
 class SimulateRequest(BaseModel):
     phone: str = "5511999990000"
     message: str
+    history: list[dict[str, str]] = Field(default_factory=list)
+
+
+class CreateAppointmentRequest(BaseModel):
+    customer_name: str = Field(min_length=1)
+    phone: str = Field(min_length=1)
+    services: list[str] = Field(min_length=1)
+    start_iso: str
+    notes: str = ""
+    force: bool = False
+
+
+class RescheduleAppointmentRequest(BaseModel):
+    start_iso: str
+    force: bool = False
+
+
+class UpdateContactRequest(BaseModel):
+    name: str | None = None
+    funnel_stage: str | None = None
+    notes: str | None = None
+
+
+class HandoffRequest(BaseModel):
+    reason: str = "Atendimento assumido manualmente pelo painel."
+
+
+class ServicePayload(BaseModel):
+    id: str | None = None
+    name: str = Field(min_length=1)
+    category: str = "geral"
+    duration_minutes: int = Field(ge=5, le=720)
+    price_brl: float = Field(ge=0)
+    aliases: list[str] = Field(default_factory=list)
+
+
+class UpdateServiceRequest(BaseModel):
+    name: str | None = None
+    category: str | None = None
+    duration_minutes: int | None = Field(default=None, ge=5, le=720)
+    price_brl: float | None = Field(default=None, ge=0)
+    aliases: list[str] | None = None
+
+
+class UpdateStudioRequest(BaseModel):
+    name: str | None = None
+    owner: str | None = None
+    address: str | None = None
+    instagram: str | None = None
+    parking: str | None = None
+    payment_methods: str | None = None
+    open_days_label: str | None = None
+    open_weekdays: list[int] | None = None
+    open_time: str | None = None
+    close_time: str | None = None
+    min_advance_hours: int | None = Field(default=None, ge=0, le=168)
+    buffer_minutes: int | None = Field(default=None, ge=0, le=240)
+    reminder_hours_before: int | None = Field(default=None, ge=1, le=72)
+    requires_deposit: bool | None = None
+
+
+def _slugify_service_id(name: str) -> str:
+    normalized = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode("ascii")
+    slug = re.sub(r"[^a-z0-9]+", "_", normalized.lower()).strip("_")
+    return slug or "servico"
+
+
+def _catalog_payload() -> dict[str, Any]:
+    return {
+        "studio": {
+            "name": STUDIO_INFO["name"],
+            "owner": STUDIO_INFO["owner"],
+            "address": STUDIO_INFO["address"],
+            "instagram": STUDIO_INFO["instagram"],
+            "parking": STUDIO_INFO["parking"],
+            "payment_methods": STUDIO_INFO["payment_methods"],
+            "open_days_label": STUDIO_INFO["open_days_label"],
+            "open_weekdays": sorted(STUDIO_INFO["open_weekdays"]),
+            "open_time": STUDIO_INFO["open_time"].strftime("%H:%M"),
+            "close_time": STUDIO_INFO["close_time"].strftime("%H:%M"),
+            "min_advance_hours": STUDIO_INFO["min_advance_hours"],
+            "buffer_minutes": STUDIO_INFO["buffer_minutes"],
+            "reminder_hours_before": STUDIO_INFO["reminder_hours_before"],
+            "requires_deposit": STUDIO_INFO["requires_deposit"],
+        },
+        "services": [
+            {
+                "id": item.id,
+                "name": item.name,
+                "category": item.category,
+                "duration_minutes": item.duration_minutes,
+                "duration_label": item.duration_label,
+                "price_brl": item.price_brl,
+                "price_label": item.price_label,
+                "aliases": list(item.aliases),
+            }
+            for item in SERVICES.values()
+        ],
+        "funnel_stages": list(FUNNEL_STAGES),
+    }
+
+
+def _parse_iso_dt(value: str) -> datetime:
+    try:
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"Data/hora inválida: {value}") from exc
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=settings.tz)
+    return dt.astimezone(settings.tz)
+
+
+@app.get("/", include_in_schema=False)
+async def serve_dashboard():
+    index_file = STATIC_DIR / "index.html"
+    if not index_file.exists():
+        raise HTTPException(status_code=404, detail="Painel web não encontrado.")
+    return FileResponse(str(index_file))
 
 
 @app.get("/health")
@@ -259,7 +398,12 @@ async def receive_evolution_webhook(request: Request) -> dict[str, str]:
 
 @app.post("/admin/simulate", dependencies=[Depends(require_admin_key)])
 async def simulate_message(body: SimulateRequest) -> dict[str, Any]:
-    return studio_agent.handle_message(phone=body.phone, user_text=body.message)
+    return studio_agent.handle_message(
+        phone=body.phone,
+        user_text=body.message,
+        simulate=True,
+        history=body.history,
+    )
 
 
 @app.get("/admin/contacts", dependencies=[Depends(require_admin_key)])
@@ -277,3 +421,426 @@ async def resume_contact(phone: str) -> dict[str, Any]:
 async def run_reminders_now() -> dict[str, int]:
     sent = await send_due_reminders(settings, db, whatsapp_client)
     return {"sent": sent}
+
+
+@app.get("/admin/overview", dependencies=[Depends(require_admin_key)])
+async def admin_overview() -> dict[str, Any]:
+    now_local = datetime.now(settings.tz)
+    stats = db.get_dashboard_stats(today_prefix=now_local.strftime("%Y-%m-%d"))
+    upcoming = [
+        appt
+        for appt in db.list_appointments(status="confirmed", limit=100)
+        if appt["start_iso"] >= (now_local - timedelta(hours=4)).isoformat()
+    ]
+    upcoming.sort(key=lambda x: x["start_iso"])
+
+    return {
+        "now_iso": now_local.isoformat(),
+        "timezone": settings.timezone,
+        "stats": stats,
+        "upcoming_appointments": upcoming[:8],
+        "integrations": {
+            "gemini_configured": bool(settings.gemini_api_key),
+            "gemini_model": settings.gemini_model,
+            "whatsapp_provider": settings.whatsapp_provider,
+            "whatsapp_configured": settings.whatsapp_configured,
+            "google_calendar_mode": "mock" if calendar_service.mock else "live",
+            "google_calendar_id": settings.google_calendar_id,
+            "google_sheets_mode": "mock" if sheets_service.mock else "live",
+            "google_sheets_tab": settings.google_sheets_tab_name,
+            "google_sheets_url": sheets_service.spreadsheet_url,
+            "scheduler_enabled": settings.enable_scheduler,
+            "reminder_hours_before": settings.reminder_hours_before,
+        },
+        "catalog": _catalog_payload(),
+    }
+
+
+@app.get("/admin/catalog", dependencies=[Depends(require_admin_key)])
+async def admin_catalog() -> dict[str, Any]:
+    return _catalog_payload()
+
+
+@app.post("/admin/services", dependencies=[Depends(require_admin_key)])
+async def create_service(body: ServicePayload) -> dict[str, Any]:
+    base_id = _slugify_service_id(body.id or body.name)
+    service_id = base_id
+    counter = 2
+    while service_id in SERVICES:
+        service_id = f"{base_id}_{counter}"
+        counter += 1
+
+    aliases = body.aliases or [body.name.strip().lower()]
+    db.upsert_service(
+        service_id=service_id,
+        name=body.name.strip(),
+        category=body.category.strip() or "geral",
+        duration_minutes=body.duration_minutes,
+        price_brl=body.price_brl,
+        aliases=aliases,
+    )
+    apply_service_item(
+        service_id=service_id,
+        name=body.name.strip(),
+        category=body.category.strip() or "geral",
+        duration_minutes=body.duration_minutes,
+        price_brl=body.price_brl,
+        aliases=aliases,
+    )
+    return {"status": "created", "service_id": service_id, "catalog": _catalog_payload()}
+
+
+@app.patch("/admin/services/{service_id}", dependencies=[Depends(require_admin_key)])
+async def update_service(service_id: str, body: UpdateServiceRequest) -> dict[str, Any]:
+    existing = SERVICES.get(service_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Serviço não encontrado.")
+
+    new_name = body.name.strip() if body.name is not None and body.name.strip() else existing.name
+    new_category = body.category.strip() if body.category is not None and body.category.strip() else existing.category
+    new_duration = body.duration_minutes if body.duration_minutes is not None else existing.duration_minutes
+    new_price = body.price_brl if body.price_brl is not None else existing.price_brl
+    new_aliases = body.aliases if body.aliases is not None else list(existing.aliases)
+
+    db.upsert_service(
+        service_id=service_id,
+        name=new_name,
+        category=new_category,
+        duration_minutes=new_duration,
+        price_brl=new_price,
+        aliases=new_aliases,
+    )
+    apply_service_item(
+        service_id=service_id,
+        name=new_name,
+        category=new_category,
+        duration_minutes=new_duration,
+        price_brl=new_price,
+        aliases=new_aliases,
+    )
+    return {"status": "updated", "service_id": service_id, "catalog": _catalog_payload()}
+
+
+@app.delete("/admin/services/{service_id}", dependencies=[Depends(require_admin_key)])
+async def delete_service(service_id: str) -> dict[str, Any]:
+    if service_id not in SERVICES:
+        raise HTTPException(status_code=404, detail="Serviço não encontrado.")
+    db.delete_service(service_id)
+    remove_service_item(service_id)
+    return {"status": "deleted", "service_id": service_id, "catalog": _catalog_payload()}
+
+
+@app.patch("/admin/studio", dependencies=[Depends(require_admin_key)])
+async def update_studio_settings(body: UpdateStudioRequest) -> dict[str, Any]:
+    updates = body.model_dump(exclude_none=True)
+    for time_key in ("open_time", "close_time"):
+        if time_key in updates:
+            raw = str(updates[time_key]).strip()
+            parts = raw.split(":")
+            if len(parts) != 2 or not parts[0].isdigit() or not parts[1].isdigit():
+                raise HTTPException(status_code=400, detail=f"Horário inválido em {time_key}. Use HH:MM.")
+            hh, mm = int(parts[0]), int(parts[1])
+            if not (0 <= hh <= 23 and 0 <= mm <= 59):
+                raise HTTPException(status_code=400, detail=f"Horário fora do intervalo em {time_key}.")
+            updates[time_key] = f"{hh:02d}:{mm:02d}"
+
+    try:
+        apply_studio_info(updates)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"Dados inválidos: {exc}") from exc
+
+    persisted = {
+        "name": STUDIO_INFO["name"],
+        "owner": STUDIO_INFO["owner"],
+        "address": STUDIO_INFO["address"],
+        "instagram": STUDIO_INFO["instagram"],
+        "parking": STUDIO_INFO["parking"],
+        "payment_methods": STUDIO_INFO["payment_methods"],
+        "open_days_label": STUDIO_INFO["open_days_label"],
+        "open_time": STUDIO_INFO["open_time"].strftime("%H:%M"),
+        "close_time": STUDIO_INFO["close_time"].strftime("%H:%M"),
+        "open_weekdays": sorted(STUDIO_INFO["open_weekdays"]),
+        "min_advance_hours": STUDIO_INFO["min_advance_hours"],
+        "buffer_minutes": STUDIO_INFO["buffer_minutes"],
+        "reminder_hours_before": STUDIO_INFO["reminder_hours_before"],
+        "requires_deposit": STUDIO_INFO["requires_deposit"],
+    }
+    db.save_studio_settings(persisted)
+    settings.reminder_hours_before = int(STUDIO_INFO["reminder_hours_before"])
+    return {"status": "updated", "catalog": _catalog_payload()}
+
+
+@app.get("/admin/contacts/summary", dependencies=[Depends(require_admin_key)])
+async def list_contacts_summary() -> list[dict[str, Any]]:
+    return db.list_contacts_with_last_message()
+
+
+@app.get("/admin/contacts/{phone}/messages", dependencies=[Depends(require_admin_key)])
+async def get_contact_messages(phone: str, limit: int = Query(default=100, ge=1, le=500)) -> dict[str, Any]:
+    return {
+        "contact": db.get_contact(phone),
+        "messages": db.get_recent_messages(phone, limit=limit),
+        "appointments": db.get_customer_appointments(phone, only_confirmed=False),
+    }
+
+
+@app.patch("/admin/contacts/{phone}", dependencies=[Depends(require_admin_key)])
+async def update_contact(phone: str, body: UpdateContactRequest) -> dict[str, Any]:
+    if body.funnel_stage is not None and body.funnel_stage not in FUNNEL_STAGES:
+        raise HTTPException(status_code=400, detail=f"Etapa inválida. Use: {', '.join(FUNNEL_STAGES)}")
+    updated = db.update_contact_stage(
+        phone,
+        funnel_stage=body.funnel_stage,
+        notes=body.notes,
+        name=body.name,
+    )
+    if body.funnel_stage == "Atendimento humano":
+        updated = db.set_handoff(phone, active=True, reason="Movido para Atendimento humano pelo painel.")
+    try:
+        sheets_service.upsert_customer(
+            phone=phone,
+            name=updated.get("name", ""),
+            funnel_stage=updated.get("funnel_stage", ""),
+            services=updated.get("last_services", ""),
+            total_value=float(updated.get("last_total_value") or 0.0),
+            notes=updated.get("notes", ""),
+        )
+    except Exception:
+        logger.exception("Erro ao sincronizar atualização de %s no Google Sheets", phone)
+    return {"status": "updated", "contact": updated}
+
+
+@app.post("/admin/contacts/{phone}/handoff", dependencies=[Depends(require_admin_key)])
+async def pause_ai_for_contact(phone: str, body: HandoffRequest) -> dict[str, Any]:
+    updated = db.set_handoff(phone, active=True, reason=body.reason)
+    db.update_contact_stage(phone, funnel_stage="Atendimento humano")
+    return {"status": "paused", "contact": updated}
+
+
+@app.get("/admin/appointments", dependencies=[Depends(require_admin_key)])
+async def list_admin_appointments(
+    status: str | None = Query(default=None),
+    limit: int = Query(default=200, ge=1, le=500),
+) -> list[dict[str, Any]]:
+    return db.list_appointments(status=status or None, limit=limit)
+
+
+@app.get("/admin/slots", dependencies=[Depends(require_admin_key)])
+async def get_available_slots(
+    target_date: str = Query(..., description="Data no formato YYYY-MM-DD"),
+    services: str = Query(..., description="IDs ou nomes separados por vírgula"),
+    exclude_event_id: str | None = Query(default=None),
+) -> dict[str, Any]:
+    try:
+        parsed_date = date.fromisoformat(target_date)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Data inválida. Use YYYY-MM-DD.") from exc
+
+    raw_services = [s.strip() for s in services.split(",") if s.strip()]
+    resolved, unknown = resolve_services(raw_services)
+    if unknown or not resolved:
+        raise HTTPException(status_code=400, detail=f"Serviço(s) inválido(s): {', '.join(unknown) or 'nenhum'}")
+
+    summary = summarize_services(resolved)
+    try:
+        slots = calendar_service.list_available_slots(
+            parsed_date,
+            summary["total_minutes"],
+            exclude_event_id=exclude_event_id,
+        )
+    except Exception as exc:
+        logger.exception("Erro ao consultar horários no Google Agenda")
+        raise HTTPException(status_code=502, detail=f"Erro ao consultar Google Agenda: {exc}") from exc
+
+    return {
+        "date": target_date,
+        "summary": summary,
+        "slots": [
+            {
+                "start_iso": s.isoformat(),
+                "end_iso": e.isoformat(),
+                "label": s.strftime("%H:%M"),
+                "range_label": f"{s.strftime('%H:%M')} - {e.strftime('%H:%M')}",
+            }
+            for s, e in slots
+        ],
+    }
+
+
+@app.post("/admin/appointments", dependencies=[Depends(require_admin_key)])
+async def create_admin_appointment(body: CreateAppointmentRequest) -> dict[str, Any]:
+    resolved, unknown = resolve_services(body.services)
+    if unknown or not resolved:
+        raise HTTPException(status_code=400, detail=f"Serviço(s) inválido(s): {', '.join(unknown) or 'nenhum'}")
+
+    summary = summarize_services(resolved)
+    start_dt = _parse_iso_dt(body.start_iso)
+
+    if not body.force:
+        try:
+            available, reason = calendar_service.is_slot_available(start_dt, summary["total_minutes"])
+        except Exception as exc:
+            logger.exception("Erro ao validar horário no Google Agenda")
+            raise HTTPException(status_code=502, detail=f"Erro ao validar horário no Google Agenda: {exc}") from exc
+        if not available:
+            raise HTTPException(status_code=409, detail=reason)
+
+    try:
+        event = calendar_service.create_event(
+            customer_name=body.customer_name.strip(),
+            phone=body.phone.strip(),
+            services=summary["service_names"],
+            total_price_label=summary["total_price_label"],
+            start_dt=start_dt,
+            duration_minutes=summary["total_minutes"],
+        )
+    except Exception as exc:
+        logger.exception("Erro ao criar evento no Google Agenda")
+        raise HTTPException(status_code=502, detail=f"Erro ao criar evento no Google Agenda: {exc}") from exc
+
+    saved = db.save_appointment(
+        calendar_event_id=event["event_id"],
+        phone=body.phone.strip(),
+        customer_name=body.customer_name.strip(),
+        services=summary["service_names"],
+        total_minutes=summary["total_minutes"],
+        total_price=summary["total_price"],
+        start_iso=event["start_iso"],
+        end_iso=event["end_iso"],
+    )
+    services_str = " + ".join(summary["service_names"])
+    db.upsert_contact(
+        phone=body.phone.strip(),
+        name=body.customer_name.strip(),
+        funnel_stage="Agendado",
+        notes=body.notes.strip() or None,
+        last_services=services_str,
+        last_total_value=summary["total_price"],
+    )
+    try:
+        sheets_service.upsert_customer(
+            phone=body.phone.strip(),
+            name=body.customer_name.strip(),
+            funnel_stage="Agendado",
+            services=services_str,
+            total_value=summary["total_price"],
+            appointment_dt_str=start_dt.strftime("%d/%m/%Y %H:%M"),
+            status="Confirmado",
+            notes=body.notes.strip(),
+        )
+    except Exception:
+        logger.exception("Erro ao sincronizar agendamento no Google Sheets")
+
+    return {"status": "created", "appointment": saved, "html_link": event.get("html_link", "")}
+
+
+@app.patch("/admin/appointments/{event_id}", dependencies=[Depends(require_admin_key)])
+async def reschedule_admin_appointment(event_id: str, body: RescheduleAppointmentRequest) -> dict[str, Any]:
+    existing = db.get_appointment_by_event_id(event_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Agendamento não encontrado no banco local.")
+
+    new_start = _parse_iso_dt(body.start_iso)
+    duration = int(existing["total_minutes"])
+
+    if not body.force:
+        try:
+            available, reason = calendar_service.is_slot_available(new_start, duration, exclude_event_id=event_id)
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"Erro ao validar horário no Google Agenda: {exc}") from exc
+        if not available:
+            raise HTTPException(status_code=409, detail=reason)
+
+    try:
+        updated_ev = calendar_service.update_event_time(event_id, new_start, duration)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Erro ao reagendar no Google Agenda: {exc}") from exc
+
+    db.update_appointment_time(event_id, updated_ev["start_iso"], updated_ev["end_iso"])
+    try:
+        sheets_service.upsert_customer(
+            phone=existing["phone"],
+            name=existing.get("customer_name", ""),
+            funnel_stage="Agendado",
+            services=" + ".join(existing.get("services", [])),
+            total_value=float(existing.get("total_price") or 0.0),
+            appointment_dt_str=new_start.strftime("%d/%m/%Y %H:%M"),
+            status="Reagendado",
+        )
+    except Exception:
+        logger.exception("Erro ao sincronizar reagendamento no Google Sheets")
+
+    return {"status": "rescheduled", "appointment": db.get_appointment_by_event_id(event_id)}
+
+
+@app.delete("/admin/appointments/{event_id}", dependencies=[Depends(require_admin_key)])
+async def cancel_admin_appointment(event_id: str) -> dict[str, Any]:
+    existing = db.get_appointment_by_event_id(event_id)
+    try:
+        calendar_service.delete_event(event_id)
+    except Exception as exc:
+        logger.warning("Aviso ao remover evento %s do Google Agenda: %s", event_id, exc)
+
+    if existing:
+        db.cancel_appointment(event_id)
+        db.update_contact_stage(existing["phone"], funnel_stage="Cancelado")
+        try:
+            sheets_service.upsert_customer(
+                phone=existing["phone"],
+                name=existing.get("customer_name", ""),
+                funnel_stage="Cancelado",
+                services=" + ".join(existing.get("services", [])),
+                total_value=float(existing.get("total_price") or 0.0),
+                status="Cancelado",
+            )
+        except Exception:
+            logger.exception("Erro ao sincronizar cancelamento no Google Sheets")
+
+    return {"status": "cancelled", "event_id": event_id}
+
+
+@app.get("/admin/calendar/events", dependencies=[Depends(require_admin_key)])
+async def list_calendar_events(
+    start: str = Query(..., description="Data inicial YYYY-MM-DD"),
+    end: str = Query(..., description="Data final YYYY-MM-DD"),
+) -> dict[str, Any]:
+    try:
+        start_date = date.fromisoformat(start)
+        end_date = date.fromisoformat(end)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Datas inválidas. Use YYYY-MM-DD.") from exc
+
+    if (end_date - start_date).days > 62:
+        raise HTTPException(status_code=400, detail="Intervalo máximo de 62 dias.")
+
+    try:
+        events = calendar_service.list_events(start_date, end_date)
+    except Exception as exc:
+        logger.exception("Erro ao listar eventos do Google Agenda")
+        return {
+            "mode": "mock" if calendar_service.mock else "error",
+            "error": str(exc),
+            "events": [],
+        }
+
+    return {
+        "mode": "mock" if calendar_service.mock else "live",
+        "calendar_id": settings.google_calendar_id,
+        "events": events,
+    }
+
+
+@app.get("/admin/sheets/customers", dependencies=[Depends(require_admin_key)])
+async def list_sheets_customers() -> dict[str, Any]:
+    try:
+        return sheets_service.list_customers()
+    except Exception as exc:
+        logger.exception("Erro ao ler dados do Google Sheets")
+        return {
+            "mode": "error",
+            "error": str(exc),
+            "tab_name": settings.google_sheets_tab_name,
+            "spreadsheet_url": sheets_service.spreadsheet_url,
+            "headers": [],
+            "rows": [],
+        }

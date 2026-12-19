@@ -99,26 +99,34 @@ class StudioAgent:
         user_text: str = "",
         audio_bytes: bytes | None = None,
         audio_mime_type: str = "audio/ogg",
+        simulate: bool = False,
+        history: list[dict[str, str]] | None = None,
     ) -> dict[str, Any]:
-        """Process one incoming customer message (text or audio) and return reply + metadata."""
-        contact = self.db.upsert_contact(phone)
+        """Process one incoming customer message (text or audio) and return reply + metadata.
 
-        if contact.get("handoff_active"):
-            return {
-                "reply": None,
-                "handoff_triggered": False,
-                "paused_for_human": True,
-                "handoff_reason": contact.get("handoff_reason", ""),
-            }
+        When `simulate=True`, nothing is persisted to SQLite, Google Sheets, or Google Calendar.
+        """
+        if simulate:
+            contact: dict[str, Any] = {"phone": phone, "name": "", "handoff_active": 0}
+        else:
+            contact = self.db.upsert_contact(phone)
 
-        # Sync first contact to Google Sheets
-        if not self.db.get_recent_messages(phone, limit=1):
-            self.sheets.upsert_customer(
-                phone=phone,
-                name=contact.get("name", ""),
-                funnel_stage="Entrou em contato",
-                status="Novo contato",
-            )
+            if contact.get("handoff_active"):
+                return {
+                    "reply": None,
+                    "handoff_triggered": False,
+                    "paused_for_human": True,
+                    "handoff_reason": contact.get("handoff_reason", ""),
+                }
+
+            # Sync first contact to Google Sheets
+            if not self.db.get_recent_messages(phone, limit=1):
+                self.sheets.upsert_customer(
+                    phone=phone,
+                    name=contact.get("name", ""),
+                    funnel_stage="Entrou em contato",
+                    status="Novo contato",
+                )
 
         if not self._client:
             fallback = (
@@ -179,6 +187,18 @@ class StudioAgent:
             if not available:
                 return {"error": reason}
 
+            if simulate:
+                local_start = start_dt.astimezone(self.settings.tz)
+                return {
+                    "status": "simulated_confirmed",
+                    "event_id": "simulado",
+                    "customer_name": customer_name.strip(),
+                    "services": summary["service_names"],
+                    "total_price_label": summary["total_price_label"],
+                    "start_label": local_start.strftime("%d/%m/%Y às %H:%M"),
+                    "note": "Modo simulador: nenhum agendamento real foi criado.",
+                }
+
             created = self.calendar.create_event(
                 customer_name=customer_name.strip(),
                 phone=phone,
@@ -226,6 +246,8 @@ class StudioAgent:
 
         def list_my_appointments() -> dict[str, Any]:
             """Lista os agendamentos confirmados desta cliente."""
+            if simulate:
+                return {"appointments": [], "note": "Modo simulador: sem agendamentos reais."}
             appts = self.db.get_customer_appointments(phone, only_confirmed=True)
             formatted = []
             for a in appts:
@@ -244,6 +266,8 @@ class StudioAgent:
 
         def reschedule_appointment(event_id: str, new_start_iso: str) -> dict[str, Any]:
             """Reagenda um atendimento existente da cliente para nova data/hora (ISO 8601)."""
+            if simulate:
+                return {"status": "simulated_rescheduled", "note": "Modo simulador: nenhum evento real foi alterado."}
             appt = self.db.get_appointment_by_event_id(event_id)
             if not appt or appt["phone"] != phone or appt["status"] != "confirmed":
                 return {"error": "Agendamento não encontrado para esta cliente."}
@@ -283,6 +307,8 @@ class StudioAgent:
 
         def cancel_appointment(event_id: str, reason: str = "") -> dict[str, Any]:
             """Cancela um agendamento existente da cliente no Google Agenda e atualiza a planilha."""
+            if simulate:
+                return {"status": "simulated_cancelled", "note": "Modo simulador: nenhum evento real foi cancelado."}
             appt = self.db.get_appointment_by_event_id(event_id)
             if not appt or appt["phone"] != phone or appt["status"] != "confirmed":
                 return {"error": "Agendamento não encontrado para esta cliente."}
@@ -304,6 +330,8 @@ class StudioAgent:
         def update_customer_funnel(stage: str, customer_name: str = "", notes: str = "") -> dict[str, Any]:
             """Atualiza a etapa do funil de vendas da cliente no Google Sheets."""
             valid_stage = stage if stage in FUNNEL_STAGES else "Em negociação"
+            if simulate:
+                return {"status": "simulated_updated", "stage": valid_stage}
             updated = self.db.upsert_contact(
                 phone=phone,
                 name=customer_name or None,
@@ -324,6 +352,8 @@ class StudioAgent:
             handoff_state["triggered"] = True
             handoff_state["reason"] = reason
             handoff_state["summary"] = summary
+            if simulate:
+                return {"status": "simulated_handoff", "reason": reason}
             updated = self.db.set_handoff(phone, active=True, reason=reason)
             self.db.upsert_contact(phone=phone, funnel_stage="Atendimento humano", notes=summary)
             self.sheets.upsert_customer(
@@ -346,7 +376,10 @@ class StudioAgent:
         ]
 
         # Build conversation history
-        history_rows = self.db.get_recent_messages(phone, limit=18)
+        if simulate:
+            history_rows = (history or [])[-18:]
+        else:
+            history_rows = self.db.get_recent_messages(phone, limit=18)
         contents: list[types.Content] = []
         for row in history_rows:
             role = "user" if row["role"] == "user" else "model"
@@ -389,8 +422,9 @@ class StudioAgent:
         if not reply_text:
             reply_text = "Perfeito! Como posso te ajudar mais? 😊"
 
-        self.db.append_message(phone, "user", stored_user_text)
-        self.db.append_message(phone, "model", reply_text)
+        if not simulate:
+            self.db.append_message(phone, "user", stored_user_text)
+            self.db.append_message(phone, "model", reply_text)
 
         return {
             "reply": reply_text,
@@ -398,4 +432,5 @@ class StudioAgent:
             "handoff_reason": handoff_state["reason"],
             "handoff_summary": handoff_state["summary"],
             "paused_for_human": False,
+            "simulated": simulate,
         }

@@ -1,0 +1,616 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Magaby Beauty — Painel de Gestão</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <!-- Tela de Acesso -->
+  <div id="auth-screen" class="auth-screen">
+    <div class="auth-card">
+      <div class="brand-mark auth-mark">MB</div>
+      <h1 class="auth-title">Magaby Beauty</h1>
+      <p class="auth-subtitle">Painel de agenda, clientes e atendimento inteligente da Maíne Gabrielle.</p>
+      <form id="auth-form" class="auth-form">
+        <label class="field">
+          <span>Chave de administrador</span>
+          <input id="auth-key-input" type="password" placeholder="Digite sua ADMIN_API_KEY" autocomplete="current-password" required />
+        </label>
+        <p id="auth-error" class="form-error hidden"></p>
+        <button type="submit" class="btn btn-primary btn-full">Entrar no painel</button>
+      </form>
+      <p class="auth-hint">Padrão local de desenvolvimento: <code>dev-admin-key</code></p>
+    </div>
+  </div>
+
+  <!-- Aplicação Principal -->
+  <div id="app-shell" class="app-shell hidden">
+    <!-- Backdrop mobile -->
+    <div id="sidebar-backdrop" class="sidebar-backdrop hidden"></div>
+
+    <!-- Menu Lateral -->
+    <aside id="sidebar" class="sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-mark">MB</div>
+        <div>
+          <div class="brand-name">Magaby Beauty</div>
+          <div class="brand-role">Painel do Studio</div>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav" aria-label="Navegação principal">
+        <button class="nav-item active" data-view="overview">
+          <span class="nav-icon">◈</span>
+          <span>Visão Geral</span>
+        </button>
+        <button class="nav-item" data-view="agenda">
+          <span class="nav-icon">◷</span>
+          <span>Agenda</span>
+        </button>
+        <button class="nav-item" data-view="crm">
+          <span class="nav-icon">▤</span>
+          <span>Clientes &amp; Funil</span>
+        </button>
+        <button class="nav-item" data-view="inbox">
+          <span class="nav-icon">◎</span>
+          <span>Conversas</span>
+          <span id="nav-handoff-badge" class="nav-badge hidden">0</span>
+        </button>
+        <button class="nav-item" data-view="simulator">
+          <span class="nav-icon">✦</span>
+          <span>Simulador IA</span>
+        </button>
+        <button class="nav-item" data-view="services">
+          <span class="nav-icon">◇</span>
+          <span>Serviços &amp; Ajustes</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="studio-mini">
+          <div class="studio-mini-title">Maíne Gabrielle</div>
+          <div class="studio-mini-sub">Seg–Sáb · 08:00–19:00</div>
+        </div>
+        <button id="logout-btn" class="btn btn-ghost btn-sm btn-full">Sair do painel</button>
+      </div>
+    </aside>
+
+    <!-- Conteúdo -->
+    <div class="main-area">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="menu-toggle" class="icon-btn mobile-only" aria-label="Abrir menu">☰</button>
+          <div>
+            <h1 id="view-title" class="page-title">Visão Geral</h1>
+            <p id="view-subtitle" class="page-subtitle">Acompanhe o movimento do studio em tempo real</p>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <button id="refresh-btn" class="btn btn-outline btn-sm" title="Atualizar dados">↻ Atualizar</button>
+          <button id="quick-book-btn" class="btn btn-primary btn-sm">+ Novo agendamento</button>
+        </div>
+      </header>
+
+      <main class="content">
+        <!-- 1. VISÃO GERAL -->
+        <section id="view-overview" class="view active">
+          <div class="kpi-grid">
+            <article class="kpi-card">
+              <div class="kpi-label">Hoje na agenda</div>
+              <div id="kpi-today" class="kpi-value">0</div>
+              <div class="kpi-meta">atendimentos confirmados</div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-label">Confirmados</div>
+              <div id="kpi-confirmed" class="kpi-value">0</div>
+              <div class="kpi-meta">total em aberto no studio</div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-label">Receita prevista</div>
+              <div id="kpi-revenue" class="kpi-value">R$ 0,00</div>
+              <div class="kpi-meta">somando confirmados</div>
+            </article>
+            <article class="kpi-card kpi-alert">
+              <div class="kpi-label">Atendimento humano</div>
+              <div id="kpi-handoff" class="kpi-value">0</div>
+              <div class="kpi-meta">conversas com IA pausada</div>
+            </article>
+          </div>
+
+          <div class="grid-two">
+            <article class="card">
+              <div class="card-header">
+                <h2>Próximos agendamentos</h2>
+                <button class="link-btn" data-goto="agenda">Ver agenda →</button>
+              </div>
+              <div id="overview-upcoming" class="list-stack"></div>
+            </article>
+
+            <article class="card">
+              <div class="card-header">
+                <h2>Funil de vendas</h2>
+                <button class="link-btn" data-goto="crm">Abrir CRM →</button>
+              </div>
+              <div id="overview-funnel" class="funnel-bars"></div>
+            </article>
+          </div>
+
+          <article class="card">
+            <div class="card-header">
+              <h2>Status das integrações</h2>
+              <span id="overview-updated" class="muted-sm"></span>
+            </div>
+            <div id="overview-integrations" class="integration-grid"></div>
+          </article>
+        </section>
+
+        <!-- 2. AGENDA -->
+        <section id="view-agenda" class="view">
+          <div class="toolbar card">
+            <div class="toolbar-group">
+              <label class="field inline-field">
+                <span>De</span>
+                <input id="agenda-start" type="date" />
+              </label>
+              <label class="field inline-field">
+                <span>Até</span>
+                <input id="agenda-end" type="date" />
+              </label>
+              <button id="agenda-load-btn" class="btn btn-outline btn-sm">Filtrar período</button>
+            </div>
+            <div class="toolbar-group">
+              <span id="calendar-mode-pill" class="pill pill-neutral">Google Agenda</span>
+              <button id="agenda-new-btn" class="btn btn-primary btn-sm">+ Agendar cliente</button>
+            </div>
+          </div>
+
+          <div class="grid-two agenda-grid">
+            <article class="card">
+              <div class="card-header">
+                <h2>Agendamentos do Studio</h2>
+                <select id="agenda-status-filter" class="select-sm">
+                  <option value="confirmed">Confirmados</option>
+                  <option value="cancelled">Cancelados</option>
+                  <option value="">Todos</option>
+                </select>
+              </div>
+              <div id="agenda-appointments-list" class="list-stack"></div>
+            </article>
+
+            <article class="card">
+              <div class="card-header">
+                <h2>Eventos do Google Agenda</h2>
+                <span class="muted-sm">Sincronização direta</span>
+              </div>
+              <div id="google-events-notice" class="notice hidden"></div>
+              <div id="google-events-list" class="list-stack"></div>
+            </article>
+          </div>
+        </section>
+
+        <!-- 3. CLIENTES & FUNIL (CRM / SHEETS) -->
+        <section id="view-crm" class="view">
+          <div class="toolbar card">
+            <div class="toolbar-group">
+              <input id="crm-search" type="search" class="input-search" placeholder="Buscar por nome ou telefone..." />
+              <select id="crm-stage-filter" class="select-sm">
+                <option value="">Todas as etapas</option>
+              </select>
+            </div>
+            <div class="toolbar-group">
+              <div class="segmented">
+                <button class="seg-btn active" data-crm-mode="table">Tabela</button>
+                <button class="seg-btn" data-crm-mode="kanban">Funil</button>
+              </div>
+              <a id="open-sheets-link" href="#" target="_blank" rel="noopener" class="btn btn-outline btn-sm hidden">Abrir Planilha ↗</a>
+              <button id="sync-sheets-btn" class="btn btn-outline btn-sm">Ver Google Sheets</button>
+            </div>
+          </div>
+
+          <div id="crm-table-wrap" class="card table-card">
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Cliente</th>
+                    <th>WhatsApp</th>
+                    <th>Etapa do Funil</th>
+                    <th>Últimos Serviços</th>
+                    <th>Valor</th>
+                    <th>IA</th>
+                    <th>Ações</th>
+                  </tr>
+                </thead>
+                <tbody id="crm-table-body"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div id="crm-kanban-wrap" class="kanban-board hidden"></div>
+
+          <article id="sheets-preview-card" class="card hidden">
+            <div class="card-header">
+              <h2>Dados lidos do Google Sheets</h2>
+              <span id="sheets-mode-pill" class="pill pill-neutral">Sheets</span>
+            </div>
+            <div id="sheets-notice" class="notice hidden"></div>
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Telefone</th>
+                    <th>Nome</th>
+                    <th>Etapa</th>
+                    <th>Serviço(s)</th>
+                    <th>Valor</th>
+                    <th>Agendamento</th>
+                    <th>Status</th>
+                    <th>Último Contato</th>
+                    <th>Observações</th>
+                  </tr>
+                </thead>
+                <tbody id="sheets-table-body"></tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+
+        <!-- 4. CONVERSAS / INBOX -->
+        <section id="view-inbox" class="view">
+          <div class="inbox-layout">
+            <aside class="card inbox-sidebar">
+              <div class="inbox-sidebar-header">
+                <input id="inbox-search" type="search" class="input-search" placeholder="Filtrar conversas..." />
+              </div>
+              <div id="inbox-contact-list" class="contact-list"></div>
+            </aside>
+
+            <section class="card inbox-thread">
+              <div id="inbox-empty" class="empty-state">
+                <p>Selecione uma conversa à esquerda para ler o histórico e gerenciar a IA.</p>
+              </div>
+              <div id="inbox-active" class="thread-container hidden">
+                <div class="thread-header">
+                  <div>
+                    <h2 id="thread-name">Cliente</h2>
+                    <p id="thread-meta" class="muted-sm"></p>
+                  </div>
+                  <div class="thread-actions">
+                    <span id="thread-ai-pill" class="pill pill-ok">IA Ativa</span>
+                    <button id="thread-toggle-ai-btn" class="btn btn-outline btn-sm">Pausar IA</button>
+                  </div>
+                </div>
+                <div id="thread-messages" class="chat-feed"></div>
+                <div class="thread-footer">
+                  <button id="thread-open-crm-btn" class="btn btn-ghost btn-sm">Editar no Funil</button>
+                  <button id="thread-book-btn" class="btn btn-primary btn-sm">+ Agendar para esta cliente</button>
+                </div>
+              </div>
+            </section>
+          </div>
+        </section>
+
+        <!-- 5. SIMULADOR -->
+        <section id="view-simulator" class="view">
+          <div class="card simulator-card">
+            <div class="card-header">
+              <div>
+                <h2>Simulador da Assistente IA</h2>
+                <p class="muted-sm">Teste o comportamento do agente Gemini antes de responder clientes reais no WhatsApp.</p>
+              </div>
+              <label class="field inline-field">
+                <span>Telefone teste</span>
+                <input id="sim-phone" type="text" value="5511999990000" />
+              </label>
+            </div>
+            <div id="sim-feed" class="chat-feed sim-feed">
+              <div class="bubble bubble-bot">
+                <div class="bubble-text">Olá! Envie uma mensagem abaixo como se fosse uma cliente do Magaby Beauty para testar a IA.</div>
+              </div>
+            </div>
+            <form id="sim-form" class="sim-form">
+              <input id="sim-input" type="text" placeholder="Ex.: Oi! Quanto custa a escova e que horas tem amanhã?" required />
+              <button type="submit" class="btn btn-primary">Enviar</button>
+            </form>
+          </div>
+        </section>
+
+        <!-- 6. SERVIÇOS & AJUSTES -->
+        <section id="view-services" class="view">
+          <div class="grid-two">
+            <article class="card">
+              <div class="card-header">
+                <div>
+                  <h2>Catálogo de Serviços</h2>
+                  <span class="muted-sm">Valores e durações sincronizados com IA e Agenda</span>
+                </div>
+                <button id="new-service-btn" class="btn btn-primary btn-sm">+ Novo serviço</button>
+              </div>
+              <div id="services-catalog-list" class="service-grid"></div>
+            </article>
+
+            <article class="card">
+              <div class="card-header">
+                <div>
+                  <h2>Informações do Studio</h2>
+                  <span class="muted-sm">Regras aplicadas pela IA e Agenda</span>
+                </div>
+                <button id="edit-studio-btn" class="btn btn-outline btn-sm">Editar</button>
+              </div>
+              <div id="studio-info-list" class="info-list"></div>
+            </article>
+          </div>
+
+          <article class="card">
+            <div class="card-header">
+              <div>
+                <h2>Lembretes Automáticos (WhatsApp)</h2>
+                <p id="reminders-desc" class="muted-sm">O agendador envia um lembrete automático 3 horas antes de cada horário confirmado.</p>
+              </div>
+              <button id="run-reminders-btn" class="btn btn-primary btn-sm">Disparar lembretes pendentes</button>
+            </div>
+            <div id="reminders-result" class="muted-sm"></div>
+          </article>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Modal: Novo Agendamento -->
+  <div id="book-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="book-modal-title">
+    <div class="modal-backdrop" data-close-modal="book-modal"></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="book-modal-title">Novo agendamento</h2>
+        <button class="icon-btn" data-close-modal="book-modal" aria-label="Fechar">✕</button>
+      </div>
+      <form id="book-form" class="modal-body">
+        <div class="form-row">
+          <label class="field">
+            <span>Nome da cliente</span>
+            <input id="book-name" type="text" placeholder="Ex.: Ana Paula" required />
+          </label>
+          <label class="field">
+            <span>WhatsApp (com DDI/DDD)</span>
+            <input id="book-phone" type="text" placeholder="5511999998888" required />
+          </label>
+        </div>
+
+        <div class="field">
+          <span>Serviços desejados</span>
+          <div id="book-services-picker" class="services-picker"></div>
+          <div id="book-services-summary" class="muted-sm">Selecione pelo menos 1 serviço.</div>
+        </div>
+
+        <div class="form-row">
+          <label class="field">
+            <span>Data</span>
+            <input id="book-date" type="date" required />
+          </label>
+          <div class="field">
+            <span>Horário disponível</span>
+            <button type="button" id="check-slots-btn" class="btn btn-outline btn-sm">Consultar horários livres</button>
+          </div>
+        </div>
+
+        <div id="book-slots-container" class="slots-grid"></div>
+
+        <label class="field">
+          <span>Horário escolhido (ou manual)</span>
+          <input id="book-time" type="time" required />
+        </label>
+
+        <label class="checkbox-field">
+          <input id="book-force" type="checkbox" />
+          <span>Encaixar mesmo fora das regras padrão (6h antecedência / intervalo de 30min)</span>
+        </label>
+
+        <label class="field">
+          <span>Observações</span>
+          <textarea id="book-notes" rows="2" placeholder="Ex.: preferência de horário, observação capilar..."></textarea>
+        </label>
+
+        <p id="book-error" class="form-error hidden"></p>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" data-close-modal="book-modal">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Confirmar agendamento</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Reagendar -->
+  <div id="reschedule-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" data-close-modal="reschedule-modal"></div>
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h2>Reagendar horário</h2>
+        <button class="icon-btn" data-close-modal="reschedule-modal" aria-label="Fechar">✕</button>
+      </div>
+      <form id="reschedule-form" class="modal-body">
+        <p id="reschedule-summary" class="muted-sm"></p>
+        <div class="form-row">
+          <label class="field">
+            <span>Nova data</span>
+            <input id="reschedule-date" type="date" required />
+          </label>
+          <label class="field">
+            <span>Novo horário</span>
+            <input id="reschedule-time" type="time" required />
+          </label>
+        </div>
+        <label class="checkbox-field">
+          <input id="reschedule-force" type="checkbox" />
+          <span>Permitir encaixe fora das regras padrão</span>
+        </label>
+        <p id="reschedule-error" class="form-error hidden"></p>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" data-close-modal="reschedule-modal">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Salvar novo horário</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Editar Cliente -->
+  <div id="contact-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" data-close-modal="contact-modal"></div>
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h2>Editar cliente</h2>
+        <button class="icon-btn" data-close-modal="contact-modal" aria-label="Fechar">✕</button>
+      </div>
+      <form id="contact-form" class="modal-body">
+        <label class="field">
+          <span>Nome</span>
+          <input id="contact-name" type="text" />
+        </label>
+        <label class="field">
+          <span>Etapa do funil</span>
+          <select id="contact-stage"></select>
+        </label>
+        <label class="field">
+          <span>Observações</span>
+          <textarea id="contact-notes" rows="3"></textarea>
+        </label>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" data-close-modal="contact-modal">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Salvar e sincronizar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Incluir/Editar Serviço -->
+  <div id="service-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" data-close-modal="service-modal"></div>
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h2 id="service-modal-title">Novo serviço</h2>
+        <button class="icon-btn" data-close-modal="service-modal" aria-label="Fechar">✕</button>
+      </div>
+      <form id="service-form" class="modal-body">
+        <label class="field">
+          <span>Nome do serviço</span>
+          <input id="service-name" type="text" placeholder="Ex.: Cabelo (Hidratação)" required />
+        </label>
+        <div class="form-row">
+          <label class="field">
+            <span>Categoria</span>
+            <input id="service-category" type="text" placeholder="Ex.: cabelo, unha" value="cabelo" />
+          </label>
+          <label class="field">
+            <span>Duração (minutos)</span>
+            <input id="service-duration" type="number" min="5" max="720" step="5" value="60" required />
+          </label>
+        </div>
+        <label class="field">
+          <span>Valor (R$)</span>
+          <input id="service-price" type="number" min="0" step="0.01" value="50" required />
+        </label>
+        <label class="field">
+          <span>Palavras-chave / sinônimos (separados por vírgula)</span>
+          <input id="service-aliases" type="text" placeholder="Ex.: hidratação, hidratacao capilar" />
+        </label>
+        <p id="service-error" class="form-error hidden"></p>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" data-close-modal="service-modal">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Salvar serviço</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Editar Informações do Studio -->
+  <div id="studio-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" data-close-modal="studio-modal"></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>Editar informações do Studio</h2>
+        <button class="icon-btn" data-close-modal="studio-modal" aria-label="Fechar">✕</button>
+      </div>
+      <form id="studio-form" class="modal-body">
+        <div class="form-row">
+          <label class="field">
+            <span>Nome do estúdio</span>
+            <input id="studio-name" type="text" required />
+          </label>
+          <label class="field">
+            <span>Profissional responsável</span>
+            <input id="studio-owner" type="text" required />
+          </label>
+        </div>
+        <div class="form-row">
+          <label class="field">
+            <span>Endereço</span>
+            <input id="studio-address" type="text" required />
+          </label>
+          <label class="field">
+            <span>Instagram</span>
+            <input id="studio-instagram" type="text" />
+          </label>
+        </div>
+        <div class="form-row">
+          <label class="field">
+            <span>Pagamento</span>
+            <input id="studio-payment" type="text" />
+          </label>
+          <label class="field">
+            <span>Estacionamento</span>
+            <input id="studio-parking" type="text" />
+          </label>
+        </div>
+        <div class="field">
+          <span>Dias de atendimento</span>
+          <div id="studio-weekdays" class="weekday-picker">
+            <label><input type="checkbox" value="0" /> Seg</label>
+            <label><input type="checkbox" value="1" /> Ter</label>
+            <label><input type="checkbox" value="2" /> Qua</label>
+            <label><input type="checkbox" value="3" /> Qui</label>
+            <label><input type="checkbox" value="4" /> Sex</label>
+            <label><input type="checkbox" value="5" /> Sáb</label>
+            <label><input type="checkbox" value="6" /> Dom</label>
+          </div>
+        </div>
+        <div class="form-row">
+          <label class="field">
+            <span>Início do atendimento</span>
+            <input id="studio-open-time" type="time" required />
+          </label>
+          <label class="field">
+            <span>Último horário de início</span>
+            <input id="studio-close-time" type="time" required />
+          </label>
+        </div>
+        <div class="form-row">
+          <label class="field">
+            <span>Antecedência mínima (horas)</span>
+            <input id="studio-min-advance" type="number" min="0" max="168" required />
+          </label>
+          <label class="field">
+            <span>Intervalo entre clientes (min)</span>
+            <input id="studio-buffer" type="number" min="0" max="240" step="5" required />
+          </label>
+        </div>
+        <label class="field">
+          <span>Lembrete WhatsApp (horas antes)</span>
+          <input id="studio-reminder-hours" type="number" min="1" max="72" required />
+        </label>
+        <p id="studio-error" class="form-error hidden"></p>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" data-close-modal="studio-modal">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Salvar e sincronizar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast-root" class="toast-root"></div>
+  <script src="/static/app.js" defer></script>
+</body>
+</html>

@@ -84,6 +84,22 @@ class Database:
 
                 CREATE INDEX IF NOT EXISTS idx_appointments_phone_status
                     ON appointments (phone, status);
+
+                CREATE TABLE IF NOT EXISTS services (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    category TEXT NOT NULL DEFAULT 'geral',
+                    duration_minutes INTEGER NOT NULL,
+                    price_brl REAL NOT NULL,
+                    aliases_json TEXT NOT NULL DEFAULT '[]',
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS studio_settings (
+                    key TEXT PRIMARY KEY,
+                    value_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
                 """
             )
 
@@ -157,6 +173,15 @@ class Database:
         with self._conn() as conn:
             rows = conn.execute("SELECT * FROM contacts ORDER BY updated_at DESC").fetchall()
             return [dict(r) for r in rows]
+
+    def update_contact_stage(
+        self,
+        phone: str,
+        funnel_stage: str | None = None,
+        notes: str | None = None,
+        name: str | None = None,
+    ) -> dict[str, Any]:
+        return self.upsert_contact(phone, name=name, funnel_stage=funnel_stage, notes=notes)
 
     def set_handoff(self, phone: str, active: bool, reason: str = "") -> dict[str, Any]:
         self.upsert_contact(phone)
@@ -301,6 +326,156 @@ class Database:
                 "UPDATE appointments SET reminder_sent_at = ?, updated_at = ? WHERE calendar_event_id = ?",
                 (_utc_now_iso(), _utc_now_iso(), calendar_event_id),
             )
+
+    def list_appointments(self, status: str | None = None, limit: int = 200) -> list[dict[str, Any]]:
+        query = "SELECT * FROM appointments"
+        params: list[Any] = []
+        if status:
+            query += " WHERE status = ?"
+            params.append(status)
+        query += " ORDER BY start_iso DESC LIMIT ?"
+        params.append(limit)
+        with self._conn() as conn:
+            rows = conn.execute(query, params).fetchall()
+        return [self._decode_appointment(dict(r)) for r in rows]
+
+    def get_dashboard_stats(self, today_prefix: str) -> dict[str, Any]:
+        with self._conn() as conn:
+            total_contacts = conn.execute("SELECT COUNT(*) FROM contacts").fetchone()[0]
+            handoff_count = conn.execute(
+                "SELECT COUNT(*) FROM contacts WHERE handoff_active = 1"
+            ).fetchone()[0]
+            total_messages = conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
+            confirmed_rows = conn.execute(
+                "SELECT start_iso, total_price FROM appointments WHERE status = 'confirmed'"
+            ).fetchall()
+            stage_rows = conn.execute(
+                "SELECT funnel_stage, COUNT(*) as cnt FROM contacts GROUP BY funnel_stage"
+            ).fetchall()
+
+        today_count = sum(1 for r in confirmed_rows if str(r["start_iso"]).startswith(today_prefix))
+        confirmed_count = len(confirmed_rows)
+        projected_revenue = sum(float(r["total_price"] or 0.0) for r in confirmed_rows)
+        funnel_counts = {str(r["funnel_stage"]): int(r["cnt"]) for r in stage_rows}
+
+        return {
+            "total_contacts": int(total_contacts),
+            "handoff_count": int(handoff_count),
+            "total_messages": int(total_messages),
+            "today_appointments": int(today_count),
+            "confirmed_appointments": int(confirmed_count),
+            "projected_revenue": round(projected_revenue, 2),
+            "funnel_counts": funnel_counts,
+        }
+
+    def list_contacts_with_last_message(self) -> list[dict[str, Any]]:
+        with self._conn() as conn:
+            rows = conn.execute(
+                """
+                SELECT
+                    c.*,
+                    (
+                        SELECT m.content FROM messages m
+                        WHERE m.phone = c.phone
+                        ORDER BY m.id DESC LIMIT 1
+                    ) AS last_message,
+                    (
+                        SELECT m.created_at FROM messages m
+                        WHERE m.phone = c.phone
+                        ORDER BY m.id DESC LIMIT 1
+                    ) AS last_message_at,
+                    (
+                        SELECT COUNT(*) FROM messages m
+                        WHERE m.phone = c.phone
+                    ) AS message_count
+                FROM contacts c
+                ORDER BY COALESCE(last_message_at, c.updated_at) DESC
+                """
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def list_services(self) -> list[dict[str, Any]]:
+        with self._conn() as conn:
+            rows = conn.execute("SELECT * FROM services ORDER BY name ASC").fetchall()
+        result: list[dict[str, Any]] = []
+        for r in rows:
+            d = dict(r)
+            try:
+                d["aliases"] = json.loads(d.get("aliases_json") or "[]")
+            except json.JSONDecodeError:
+                d["aliases"] = []
+            result.append(d)
+        return result
+
+    def upsert_service(
+        self,
+        service_id: str,
+        name: str,
+        category: str,
+        duration_minutes: int,
+        price_brl: float,
+        aliases: list[str] | None = None,
+    ) -> dict[str, Any]:
+        now = _utc_now_iso()
+        clean_aliases = [a.strip().lower() for a in (aliases or []) if a.strip()]
+        with self._conn() as conn:
+            conn.execute(
+                """
+                INSERT INTO services (id, name, category, duration_minutes, price_brl, aliases_json, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    name = excluded.name,
+                    category = excluded.category,
+                    duration_minutes = excluded.duration_minutes,
+                    price_brl = excluded.price_brl,
+                    aliases_json = excluded.aliases_json,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    service_id,
+                    name,
+                    category,
+                    int(duration_minutes),
+                    float(price_brl),
+                    json.dumps(clean_aliases, ensure_ascii=False),
+                    now,
+                ),
+            )
+            row = conn.execute("SELECT * FROM services WHERE id = ?", (service_id,)).fetchone()
+        d = dict(row)
+        d["aliases"] = clean_aliases
+        return d
+
+    def delete_service(self, service_id: str) -> bool:
+        with self._conn() as conn:
+            cur = conn.execute("DELETE FROM services WHERE id = ?", (service_id,))
+            return cur.rowcount > 0
+
+    def get_studio_settings(self) -> dict[str, Any]:
+        with self._conn() as conn:
+            rows = conn.execute("SELECT key, value_json FROM studio_settings").fetchall()
+        data: dict[str, Any] = {}
+        for r in rows:
+            try:
+                data[r["key"]] = json.loads(r["value_json"])
+            except json.JSONDecodeError:
+                continue
+        return data
+
+    def save_studio_settings(self, updates: dict[str, Any]) -> None:
+        now = _utc_now_iso()
+        with self._conn() as conn:
+            for key, value in updates.items():
+                conn.execute(
+                    """
+                    INSERT INTO studio_settings (key, value_json, updated_at)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(key) DO UPDATE SET
+                        value_json = excluded.value_json,
+                        updated_at = excluded.updated_at
+                    """,
+                    (key, json.dumps(value, ensure_ascii=False), now),
+                )
 
     @staticmethod
     def _decode_appointment(row: dict[str, Any]) -> dict[str, Any]:

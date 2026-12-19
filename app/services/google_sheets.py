@@ -135,3 +135,62 @@ class GoogleSheetsService:
                 ).execute()
         except Exception:
             logger.exception("Erro ao sincronizar cliente %s no Google Sheets", phone)
+
+    @property
+    def spreadsheet_url(self) -> str:
+        if not self.spreadsheet_id:
+            return ""
+        return f"https://docs.google.com/spreadsheets/d/{self.spreadsheet_id}/edit"
+
+    def list_customers(self) -> dict[str, Any]:
+        """Read all customer rows from the configured Google Sheets tab."""
+        if self.mock:
+            return {
+                "mode": "mock",
+                "tab_name": self.tab_name,
+                "spreadsheet_url": self.spreadsheet_url,
+                "headers": SHEET_HEADERS,
+                "rows": [],
+            }
+
+        self._ensure_header()
+        service = self._get_service()
+        read_rng = f"{self.tab_name}!A:I"
+        res = service.spreadsheets().values().get(spreadsheetId=self.spreadsheet_id, range=read_rng).execute()
+        values = res.get("values", [])
+        if not values:
+            return {
+                "mode": "live",
+                "tab_name": self.tab_name,
+                "spreadsheet_url": self.spreadsheet_url,
+                "headers": SHEET_HEADERS,
+                "rows": [],
+            }
+
+        headers = values[0]
+        rows: list[dict[str, str]] = []
+        for idx, raw in enumerate(values[1:], start=2):
+            if not any(cell.strip() for cell in raw if isinstance(cell, str)):
+                continue
+            padded = raw + [""] * (len(SHEET_HEADERS) - len(raw))
+            rows.append(
+                {
+                    "row_number": str(idx),
+                    "phone": padded[0],
+                    "name": padded[1],
+                    "funnel_stage": padded[2],
+                    "services": padded[3],
+                    "total_value": padded[4],
+                    "appointment_dt": padded[5],
+                    "status": padded[6],
+                    "last_contact": padded[7],
+                    "notes": padded[8],
+                }
+            )
+        return {
+            "mode": "live",
+            "tab_name": self.tab_name,
+            "spreadsheet_url": self.spreadsheet_url,
+            "headers": headers,
+            "rows": rows,
+        }
