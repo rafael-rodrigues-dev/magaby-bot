@@ -13,6 +13,9 @@ const state = {
   editingContact: null,
   editingServiceId: null,
   simHistory: [],
+  calMode: 'week',
+  calAnchorDate: new Date(),
+  mergedEvents: [],
 };
 
 const VIEW_META = {
@@ -280,18 +283,343 @@ function renderOverview() {
     .join('');
 }
 
+const DOW_SHORT = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+const MONTH_NAMES = [
+  'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
+  'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro',
+];
+
+function startOfDay(d) {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+}
+
+function addDays(d, n) {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+}
+
+function getMonday(d) {
+  const day = d.getDay(); // 0=Dom .. 6=Sáb
+  const diff = day === 0 ? -6 : 1 - day;
+  return addDays(d, diff);
+}
+
+function isSameDay(a, b) {
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+}
+
+function formatHHMM(d) {
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+function classifyEventColor(ev) {
+  if (ev.kind === 'google') return 'ev-google';
+  const text = `${ev.servicesLabel || ''} ${ev.title || ''}`.toLowerCase();
+  if (text.includes('progressiva')) return 'ev-progressiva';
+  if (text.includes('unha') || text.includes('gel')) return 'ev-unha';
+  if (text.includes('botox')) return 'ev-botox';
+  if (text.includes('escova')) return 'ev-escova';
+  return 'ev-other';
+}
+
+function getCalRange() {
+  const anchor = startOfDay(state.calAnchorDate);
+  if (state.calMode === 'day') {
+    return { start: anchor, end: anchor, days: [anchor] };
+  }
+  if (state.calMode === 'month') {
+    const firstOfMonth = new Date(anchor.getFullYear(), anchor.getMonth(), 1);
+    const lastOfMonth = new Date(anchor.getFullYear(), anchor.getMonth() + 1, 0);
+    const gridStart = getMonday(firstOfMonth);
+    const lastDow = lastOfMonth.getDay();
+    const gridEnd = lastDow === 0 ? lastOfMonth : addDays(lastOfMonth, 7 - lastDow);
+    const days = [];
+    for (let c = new Date(gridStart); c <= gridEnd; c = addDays(c, 1)) {
+      days.push(new Date(c));
+    }
+    return { start: gridStart, end: gridEnd, days };
+  }
+  // week: Seg–Sáb (ou inclui Dom se hoje for domingo)
+  const mon = getMonday(anchor);
+  const days = [];
+  const count = anchor.getDay() === 0 ? 7 : 6;
+  for (let i = 0; i < count; i++) {
+    days.push(addDays(mon, i));
+  }
+  return { start: days[0], end: days[days.length - 1], days };
+}
+
+function mergeAgendaEvents(appts, calEvents) {
+  const merged = [];
+  const seenIds = new Set();
+
+  for (const a of appts) {
+    if (a.status !== 'confirmed') continue;
+    const start = new Date(a.start_iso);
+    const end = new Date(a.end_iso);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) continue;
+    seenIds.add(a.calendar_event_id);
+    merged.push({
+      id: a.calendar_event_id,
+      kind: 'studio',
+      title: a.customer_name || a.phone,
+      servicesLabel: (a.services || []).join(' + '),
+      phone: a.phone,
+      price: a.total_price,
+      minutes: a.total_minutes,
+      start,
+      end,
+      rawAppointment: a,
+      htmlLink: '',
+    });
+  }
+
+  for (const ev of calEvents) {
+    if (seenIds.has(ev.id)) continue;
+    const start = new Date(ev.start_iso);
+    const end = new Date(ev.end_iso);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) continue;
+    merged.push({
+      id: ev.id,
+      kind: 'google',
+      title: ev.summary || 'Evento Google',
+      servicesLabel: ev.location || 'Google Agenda',
+      phone: '',
+      price: null,
+      minutes: Math.max(15, Math.round((end - start) / 60000)),
+      start,
+      end,
+      rawAppointment: null,
+      htmlLink: ev.html_link || '',
+      description: ev.description || '',
+    });
+  }
+
+  merged.sort((a, b) => a.start - b.start);
+  return merged;
+}
+
+function renderNextApptToast() {
+  const el = $('next-appt-toast');
+  if (!el) return;
+  const now = new Date();
+  const next = state.mergedEvents.find((ev) => ev.kind === 'studio' && ev.end > now);
+  if (!next) {
+    el.classList.add('hidden');
+    el.dataset.eventId = '';
+    return;
+  }
+  const diffMin = Math.round((next.start - now) / 60000);
+  let whenLabel = formatDateTime(next.start.toISOString());
+  if (diffMin <= 0) {
+    whenLabel = 'em andamento agora';
+  } else if (diffMin < 60) {
+    whenLabel = `em ${diffMin} min`;
+  } else if (diffMin < 1440 && isSameDay(next.start, now)) {
+    const h = Math.floor(diffMin / 60);
+    const m = diffMin % 60;
+    whenLabel = m ? `em ${h}h${String(m).padStart(2, '0')}` : `em ${h}h`;
+  }
+  el.dataset.eventId = next.id;
+  el.innerHTML = `
+    <span class="next-appt-icon">◷</span>
+    <div>
+      <div class="next-appt-label">Próximo atendimento</div>
+      <div class="next-appt-sub">${escapeHtml(next.title)} · ${escapeHtml(whenLabel)}</div>
+    </div>`;
+  el.classList.remove('hidden');
+}
+
+function layoutOverlappingEvents(dayEvents) {
+  const sorted = [...dayEvents].sort((a, b) => a.start - b.start || b.end - a.end);
+  const clusters = [];
+  for (const ev of sorted) {
+    let placed = false;
+    for (const cluster of clusters) {
+      if (cluster.maxEnd > ev.start) {
+        cluster.items.push(ev);
+        if (ev.end > cluster.maxEnd) cluster.maxEnd = ev.end;
+        placed = true;
+        break;
+      }
+    }
+    if (!placed) {
+      clusters.push({ items: [ev], maxEnd: ev.end });
+    }
+  }
+  const positioned = [];
+  for (const cluster of clusters) {
+    const cols = [];
+    for (const ev of cluster.items) {
+      let colIdx = cols.findIndex((endTime) => endTime <= ev.start);
+      if (colIdx === -1) {
+        colIdx = cols.length;
+        cols.push(ev.end);
+      } else {
+        cols[colIdx] = ev.end;
+      }
+      positioned.push({ ev, colIdx, totalCols: 0 });
+    }
+    const total = cols.length;
+    for (const item of positioned.slice(positioned.length - cluster.items.length)) {
+      item.totalCols = total;
+    }
+  }
+  return positioned;
+}
+
+function renderTimeGrid(days) {
+  const START_HOUR = 8;
+  const END_HOUR = 20;
+  const HOUR_HEIGHT = 60;
+  const totalHeight = (END_HOUR - START_HOUR + 1) * HOUR_HEIGHT;
+  const today = new Date();
+  const colTemplate = `62px repeat(${days.length}, minmax(0, 1fr))`;
+
+  const hoursHtml = [];
+  for (let h = START_HOUR; h <= END_HOUR; h++) {
+    hoursHtml.push(`<div class="cal-hour-label">${String(h).padStart(2, '0')}:00</div>`);
+  }
+
+  const headerHtml = days
+    .map((d) => {
+      const todayCls = isSameDay(d, today) ? 'is-today' : '';
+      return `
+        <div class="cal-day-head ${todayCls}" data-cal-jump-day="${formatDateInput(d)}" title="Ver dia">
+          <div class="cal-day-dow">${DOW_SHORT[d.getDay()]}</div>
+          <div class="cal-day-num">${d.getDate()}</div>
+        </div>`;
+    })
+    .join('');
+
+  const colsHtml = days
+    .map((d) => {
+      const dateStr = formatDateInput(d);
+      const isToday = isSameDay(d, today);
+      const slots = [];
+      for (let h = START_HOUR; h <= END_HOUR; h++) {
+        const timeStr = `${String(h).padStart(2, '0')}:00`;
+        slots.push(`<div class="cal-hour-slot" data-cal-slot-date="${dateStr}" data-cal-slot-time="${timeStr}" title="Agendar em ${dateStr} às ${timeStr}"></div>`);
+      }
+
+      let nowLine = '';
+      if (isToday) {
+        const minsNow = (today.getHours() - START_HOUR) * 60 + today.getMinutes();
+        if (minsNow >= 0 && minsNow <= (END_HOUR - START_HOUR + 1) * 60) {
+          nowLine = `<div class="cal-now-line" style="top:${minsNow}px"></div>`;
+        }
+      }
+
+      const dayEvents = state.mergedEvents.filter((ev) => isSameDay(ev.start, d));
+      const positioned = layoutOverlappingEvents(dayEvents);
+      const eventsHtml = positioned
+        .map(({ ev, colIdx, totalCols }) => {
+          const startMins = (ev.start.getHours() - START_HOUR) * 60 + ev.start.getMinutes();
+          const endMins = (ev.end.getHours() - START_HOUR) * 60 + ev.end.getMinutes();
+          const clampedStart = Math.max(0, startMins);
+          const clampedEnd = Math.min((END_HOUR - START_HOUR + 1) * 60, Math.max(clampedStart + 32, endMins));
+          const top = clampedStart;
+          const height = clampedEnd - clampedStart;
+          const widthPct = 100 / totalCols;
+          const leftPct = colIdx * widthPct;
+          const colorCls = classifyEventColor(ev);
+          const compact = height < 52;
+          return `
+            <button type="button"
+              class="cal-event ${colorCls}"
+              data-cal-event-id="${escapeHtml(ev.id)}"
+              style="top:${top}px;height:${height}px;left:calc(${leftPct}% + 3px);width:calc(${widthPct}% - 6px)">
+              <div class="cal-event-title">${escapeHtml(ev.title)}</div>
+              ${!compact ? `<div class="cal-event-sub">${escapeHtml(ev.servicesLabel)}</div>` : ''}
+              <div class="cal-event-time">${formatHHMM(ev.start)} – ${formatHHMM(ev.end)}</div>
+            </button>`;
+        })
+        .join('');
+
+      return `
+        <div class="cal-day-col ${isToday ? 'is-today' : ''}" style="height:${totalHeight}px">
+          ${slots.join('')}
+          ${nowLine}
+          ${eventsHtml}
+        </div>`;
+    })
+    .join('');
+
+  return `
+    <div class="cal-grid-wrap ${state.calMode === 'day' ? 'cal-mode-day' : ''}">
+      <div class="cal-header-row" style="grid-template-columns:${colTemplate}">
+        <div class="cal-time-spacer"></div>
+        ${headerHtml}
+      </div>
+      <div class="cal-body-grid" style="grid-template-columns:${colTemplate}">
+        <div class="cal-time-axis">${hoursHtml.join('')}</div>
+        ${colsHtml}
+      </div>
+    </div>`;
+}
+
+function renderMonthGrid(days) {
+  const today = new Date();
+  const anchorMonth = state.calAnchorDate.getMonth();
+  const dows = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom']
+    .map((d) => `<div class="cal-month-dow">${d}</div>`)
+    .join('');
+
+  const cells = days
+    .map((d) => {
+      const dateStr = formatDateInput(d);
+      const isMuted = d.getMonth() !== anchorMonth;
+      const isToday = isSameDay(d, today);
+      const dayEvents = state.mergedEvents.filter((ev) => isSameDay(ev.start, d));
+      const shown = dayEvents.slice(0, 3);
+      const extra = dayEvents.length - shown.length;
+
+      const chips = shown
+        .map(
+          (ev) => `
+          <div class="cal-month-chip ${classifyEventColor(ev)}" data-cal-event-id="${escapeHtml(ev.id)}" title="${escapeHtml(ev.title)}">
+            ${formatHHMM(ev.start)} ${escapeHtml(ev.title)}
+          </div>`
+        )
+        .join('');
+
+      return `
+        <div class="cal-month-cell ${isMuted ? 'is-muted' : ''} ${isToday ? 'is-today' : ''}" data-cal-jump-day="${dateStr}">
+          <div class="cal-month-num">${d.getDate()}</div>
+          ${chips}
+          ${extra > 0 ? `<div class="cal-month-more">+${extra} mais</div>` : ''}
+        </div>`;
+    })
+    .join('');
+
+  return `<div class="cal-month-grid">${dows}${cells}</div>`;
+}
+
+function updateCalPeriodLabel() {
+  const a = state.calAnchorDate;
+  const label = $('cal-period-label');
+  if (!label) return;
+  if (state.calMode === 'day') {
+    label.textContent = `${DOW_SHORT[a.getDay()]}, ${a.getDate()} de ${MONTH_NAMES[a.getMonth()]} ${a.getFullYear()}`;
+  } else {
+    label.textContent = `${MONTH_NAMES[a.getMonth()]} ${a.getFullYear()}`;
+  }
+}
+
 async function loadAgendaView() {
-  const statusFilter = $('agenda-status-filter').value;
-  const start = $('agenda-start').value;
-  const end = $('agenda-end').value;
+  const { start, end, days } = getCalRange();
+  updateCalPeriodLabel();
+  document.querySelectorAll('[data-cal-mode]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.calMode === state.calMode);
+  });
 
   const [appts, calData] = await Promise.all([
-    api(`/admin/appointments${statusFilter ? `?status=${encodeURIComponent(statusFilter)}` : ''}`),
-    api(`/admin/calendar/events?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`),
+    api('/admin/appointments?status=confirmed'),
+    api(`/admin/calendar/events?start=${encodeURIComponent(formatDateInput(start))}&end=${encodeURIComponent(formatDateInput(end))}`),
   ]);
 
   state.appointments = appts;
   state.calendarEvents = calData.events || [];
+  state.mergedEvents = mergeAgendaEvents(appts, state.calendarEvents);
 
   const modePill = $('calendar-mode-pill');
   if (calData.mode === 'live') {
@@ -310,57 +638,52 @@ async function loadAgendaView() {
     notice.textContent = `Não foi possível ler o Google Agenda: ${calData.error}`;
     notice.classList.remove('hidden');
   } else if (calData.mode === 'mock') {
-    notice.textContent = 'O backend está em MOCK_GOOGLE=true. Os eventos reais aparecerão quando as credenciais Google estiverem ativas.';
+    notice.textContent = 'Modo mock ativo (MOCK_GOOGLE=true). Clique em qualquer horário vazio para criar um agendamento.';
     notice.classList.remove('hidden');
   } else {
     notice.classList.add('hidden');
   }
 
-  const apptEl = $('agenda-appointments-list');
-  if (!appts.length) {
-    apptEl.innerHTML = '<div class="empty-state">Nenhum agendamento encontrado para este filtro.</div>';
-  } else {
-    apptEl.innerHTML = appts
-      .map((a) => {
-        const isConfirmed = a.status === 'confirmed';
-        return `
-          <div class="item-row">
-            <div>
-              <div class="item-title">${escapeHtml(a.customer_name || a.phone)}</div>
-              <div class="item-meta">${escapeHtml((a.services || []).join(' + '))} · ${formatMoney(a.total_price)} · ${a.total_minutes} min</div>
-              <div class="item-meta">🗓 ${formatDateTime(a.start_iso)} → ${formatDateTime(a.end_iso)} · ${escapeHtml(a.phone)}</div>
-            </div>
-            <div class="item-actions">
-              <span class="pill ${isConfirmed ? 'pill-ok' : 'pill-err'}">${isConfirmed ? 'Confirmado' : 'Cancelado'}</span>
-              ${
-                isConfirmed
-                  ? `<button class="btn btn-outline btn-sm" data-reschedule="${escapeHtml(a.calendar_event_id)}">Reagendar</button>
-                     <button class="btn btn-danger btn-sm" data-cancel="${escapeHtml(a.calendar_event_id)}">Cancelar</button>`
-                  : ''
-              }
-            </div>
-          </div>`;
-      })
-      .join('');
-  }
+  renderNextApptToast();
+  $('calendar-stage').innerHTML = state.calMode === 'month' ? renderMonthGrid(days) : renderTimeGrid(days);
+}
 
-  const evEl = $('google-events-list');
-  if (!state.calendarEvents.length) {
-    evEl.innerHTML = '<div class="empty-state">Nenhum evento no Google Agenda neste período.</div>';
-  } else {
-    evEl.innerHTML = state.calendarEvents
-      .map(
-        (ev) => `
-        <div class="item-row">
-          <div>
-            <div class="item-title">${escapeHtml(ev.summary)}</div>
-            <div class="item-meta">🗓 ${formatDateTime(ev.start_iso)} → ${formatDateTime(ev.end_iso)}</div>
-          </div>
-          ${ev.html_link ? `<a class="btn btn-outline btn-sm" href="${escapeHtml(ev.html_link)}" target="_blank" rel="noopener">Abrir ↗</a>` : '<span class="pill pill-neutral">Local</span>'}
-        </div>`
-      )
-      .join('');
-  }
+function openEventDetailModal(eventId) {
+  const ev = state.mergedEvents.find((item) => item.id === eventId);
+  if (!ev) return;
+
+  $('event-detail-title').textContent = ev.title;
+  const rows = [
+    ['Origem', ev.kind === 'studio' ? 'Agendamento do Studio' : 'Google Agenda'],
+    ['Serviço / Local', ev.servicesLabel || '—'],
+    ['Data', formatDateInput(ev.start).split('-').reverse().join('/')],
+    ['Horário', `${formatHHMM(ev.start)} – ${formatHHMM(ev.end)} (${ev.minutes} min)`],
+  ];
+  if (ev.phone) rows.push(['WhatsApp', ev.phone]);
+  if (ev.price !== null && ev.price !== undefined) rows.push(['Valor', formatMoney(ev.price)]);
+  if (ev.description) rows.push(['Detalhes', ev.description]);
+
+  const actions =
+    ev.kind === 'studio'
+      ? `
+        ${ev.phone ? `<button class="btn btn-ghost btn-sm" data-open-chat="${escapeHtml(ev.phone)}" data-close-modal="event-detail-modal">Ver conversa</button>` : ''}
+        <button class="btn btn-outline btn-sm" data-reschedule="${escapeHtml(ev.id)}" data-close-modal="event-detail-modal">Reagendar</button>
+        <button class="btn btn-danger btn-sm" data-cancel="${escapeHtml(ev.id)}" data-close-modal="event-detail-modal">Cancelar</button>
+      `
+      : `
+        ${ev.htmlLink ? `<a class="btn btn-primary btn-sm" href="${escapeHtml(ev.htmlLink)}" target="_blank" rel="noopener">Abrir no Google Agenda ↗</a>` : ''}
+      `;
+
+  $('event-detail-body').innerHTML = `
+    <div class="detail-grid">
+      ${rows.map(([k, v]) => `<div class="detail-row"><span class="info-key">${escapeHtml(k)}</span><span class="info-val">${escapeHtml(v)}</span></div>`).join('')}
+    </div>
+    <div class="detail-actions">
+      <button type="button" class="btn btn-ghost btn-sm" data-close-modal="event-detail-modal">Fechar</button>
+      ${actions}
+    </div>`;
+
+  openModal('event-detail-modal');
 }
 
 function getFilteredContacts() {
@@ -649,7 +972,8 @@ function openBookModal(prefill = {}) {
   $('book-form').reset();
   $('book-error').classList.add('hidden');
   $('book-slots-container').innerHTML = '';
-  $('book-date').value = formatDateInput(new Date(Date.now() + 86400000));
+  $('book-date').value = prefill.date || formatDateInput(new Date(Date.now() + 86400000));
+  if (prefill.time) $('book-time').value = prefill.time;
   if (prefill.name) $('book-name').value = prefill.name;
   if (prefill.phone) $('book-phone').value = prefill.phone;
   updateBookSummary();
@@ -714,8 +1038,39 @@ function wireEvents() {
   $('agenda-new-btn').addEventListener('click', () => openBookModal());
   $('new-service-btn').addEventListener('click', () => openServiceModal());
   $('edit-studio-btn').addEventListener('click', () => openStudioModal());
-  $('agenda-load-btn').addEventListener('click', () => loadAgendaView().catch((e) => toast(e.message, true)));
-  $('agenda-status-filter').addEventListener('change', () => loadAgendaView().catch((e) => toast(e.message, true)));
+
+  $('cal-prev-btn').addEventListener('click', () => {
+    const a = state.calAnchorDate;
+    if (state.calMode === 'day') state.calAnchorDate = addDays(a, -1);
+    else if (state.calMode === 'month') state.calAnchorDate = new Date(a.getFullYear(), a.getMonth() - 1, 1);
+    else state.calAnchorDate = addDays(a, -7);
+    loadAgendaView().catch((e) => toast(e.message, true));
+  });
+
+  $('cal-next-btn').addEventListener('click', () => {
+    const a = state.calAnchorDate;
+    if (state.calMode === 'day') state.calAnchorDate = addDays(a, 1);
+    else if (state.calMode === 'month') state.calAnchorDate = new Date(a.getFullYear(), a.getMonth() + 1, 1);
+    else state.calAnchorDate = addDays(a, 7);
+    loadAgendaView().catch((e) => toast(e.message, true));
+  });
+
+  $('cal-today-btn').addEventListener('click', () => {
+    state.calAnchorDate = new Date();
+    loadAgendaView().catch((e) => toast(e.message, true));
+  });
+
+  document.querySelectorAll('[data-cal-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.calMode = btn.dataset.calMode;
+      loadAgendaView().catch((e) => toast(e.message, true));
+    });
+  });
+
+  $('next-appt-toast').addEventListener('click', () => {
+    const id = $('next-appt-toast').dataset.eventId;
+    if (id) openEventDetailModal(id);
+  });
 
   $('crm-search').addEventListener('input', renderCrm);
   $('crm-stage-filter').addEventListener('change', renderCrm);
@@ -732,6 +1087,30 @@ function wireEvents() {
   $('inbox-search').addEventListener('input', renderInboxList);
 
   document.body.addEventListener('click', async (e) => {
+    const closeEl = e.target.closest('[data-close-modal]');
+    if (closeEl) {
+      closeModal(closeEl.dataset.closeModal);
+    }
+
+    const calEventEl = e.target.closest('[data-cal-event-id]');
+    if (calEventEl) {
+      e.stopPropagation();
+      return openEventDetailModal(calEventEl.dataset.calEventId);
+    }
+
+    const calJumpDay = e.target.closest('[data-cal-jump-day]');
+    if (calJumpDay) {
+      const [y, m, d] = calJumpDay.dataset.calJumpDay.split('-').map(Number);
+      state.calAnchorDate = new Date(y, m - 1, d);
+      state.calMode = 'day';
+      return loadAgendaView().catch((err) => toast(err.message, true));
+    }
+
+    const calSlot = e.target.closest('[data-cal-slot-date]');
+    if (calSlot) {
+      return openBookModal({ date: calSlot.dataset.calSlotDate, time: calSlot.dataset.calSlotTime });
+    }
+
     const editBtn = e.target.closest('[data-edit-contact]');
     if (editBtn) return openContactModal(editBtn.dataset.editContact);
 
@@ -1040,11 +1419,7 @@ function wireEvents() {
 }
 
 (async function init() {
-  const today = new Date();
-  const nextWeek = new Date(Date.now() + 7 * 86400000);
-  $('agenda-start').value = formatDateInput(today);
-  $('agenda-end').value = formatDateInput(nextWeek);
-
+  state.calAnchorDate = new Date();
   wireEvents();
 
   if (state.apiKey) {

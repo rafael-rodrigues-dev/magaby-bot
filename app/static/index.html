@@ -149,47 +149,40 @@
           </article>
         </section>
 
-        <!-- 2. AGENDA -->
+        <!-- 2. AGENDA (Spike 1 — Grade Semanal Clássica) -->
         <section id="view-agenda" class="view">
-          <div class="toolbar card">
-            <div class="toolbar-group">
-              <label class="field inline-field">
-                <span>De</span>
-                <input id="agenda-start" type="date" />
-              </label>
-              <label class="field inline-field">
-                <span>Até</span>
-                <input id="agenda-end" type="date" />
-              </label>
-              <button id="agenda-load-btn" class="btn btn-outline btn-sm">Filtrar período</button>
-            </div>
-            <div class="toolbar-group">
-              <span id="calendar-mode-pill" class="pill pill-neutral">Google Agenda</span>
-              <button id="agenda-new-btn" class="btn btn-primary btn-sm">+ Agendar cliente</button>
-            </div>
-          </div>
-
-          <div class="grid-two agenda-grid">
-            <article class="card">
-              <div class="card-header">
-                <h2>Agendamentos do Studio</h2>
-                <select id="agenda-status-filter" class="select-sm">
-                  <option value="confirmed">Confirmados</option>
-                  <option value="cancelled">Cancelados</option>
-                  <option value="">Todos</option>
-                </select>
+          <div class="card calendar-shell">
+            <div class="calendar-toolbar">
+              <div class="calendar-nav-group">
+                <button id="cal-prev-btn" class="icon-btn" title="Período anterior" aria-label="Período anterior">‹</button>
+                <button id="cal-next-btn" class="icon-btn" title="Próximo período" aria-label="Próximo período">›</button>
+                <h2 id="cal-period-label" class="cal-period-title">Dezembro 2026</h2>
+                <button id="cal-today-btn" class="btn btn-outline btn-sm">Hoje</button>
               </div>
-              <div id="agenda-appointments-list" class="list-stack"></div>
-            </article>
-
-            <article class="card">
-              <div class="card-header">
-                <h2>Eventos do Google Agenda</h2>
-                <span class="muted-sm">Sincronização direta</span>
+              <div class="toolbar-group">
+                <div class="segmented" role="tablist" aria-label="Modo de visualização">
+                  <button class="seg-btn" data-cal-mode="day">Dia</button>
+                  <button class="seg-btn active" data-cal-mode="week">Semana</button>
+                  <button class="seg-btn" data-cal-mode="month">Mês</button>
+                </div>
+                <span id="calendar-mode-pill" class="pill pill-neutral">Google Agenda</span>
+                <button id="agenda-new-btn" class="btn btn-primary btn-sm">+ Agendar cliente</button>
               </div>
-              <div id="google-events-notice" class="notice hidden"></div>
-              <div id="google-events-list" class="list-stack"></div>
-            </article>
+            </div>
+
+            <div class="calendar-subbar">
+              <div class="calendar-legend">
+                <span class="legend-item"><span class="legend-dot dot-progressiva"></span>Progressiva</span>
+                <span class="legend-item"><span class="legend-dot dot-unha"></span>Unha em Gel</span>
+                <span class="legend-item"><span class="legend-dot dot-botox"></span>Botox</span>
+                <span class="legend-item"><span class="legend-dot dot-escova"></span>Escova</span>
+                <span class="legend-item"><span class="legend-dot dot-google"></span>Google Agenda</span>
+              </div>
+              <div id="next-appt-toast" class="next-appt-toast hidden" role="button" tabindex="0"></div>
+            </div>
+
+            <div id="google-events-notice" class="notice cal-notice hidden"></div>
+            <div id="calendar-stage" class="calendar-stage"></div>
           </div>
         </section>
 
@@ -607,6 +600,18 @@
           <button type="submit" class="btn btn-primary">Salvar e sincronizar</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- Modal: Detalhes do Agendamento / Evento -->
+  <div id="event-detail-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" data-close-modal="event-detail-modal"></div>
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h2 id="event-detail-title">Detalhes do atendimento</h2>
+        <button class="icon-btn" data-close-modal="event-detail-modal" aria-label="Fechar">✕</button>
+      </div>
+      <div id="event-detail-body" class="modal-body"></div>
     </div>
   </div>
 
