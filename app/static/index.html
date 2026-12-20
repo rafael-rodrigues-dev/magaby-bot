@@ -306,49 +306,68 @@
                 <div class="bubble-text">Olá! Envie uma mensagem abaixo como se fosse uma cliente do Magaby Beauty para testar a IA.</div>
               </div>
             </div>
+            <div id="sim-attachment-preview" class="sim-attachment-preview hidden">
+              <img id="sim-attachment-img" alt="Foto anexada" />
+              <div class="sim-attachment-info">
+                <strong id="sim-attachment-name">foto.jpg</strong>
+                <span class="muted-sm">Pronta para enviar no simulador</span>
+              </div>
+              <button type="button" id="sim-attachment-clear" class="icon-btn" title="Remover foto" aria-label="Remover foto">✕</button>
+            </div>
             <form id="sim-form" class="sim-form">
-              <input id="sim-input" type="text" placeholder="Ex.: Oi! Quanto custa a escova e que horas tem amanhã?" required />
+              <input id="sim-photo-input" type="file" accept="image/*" class="hidden" />
+              <button type="button" id="sim-attach-btn" class="btn btn-outline sim-attach-btn" title="Anexar foto do cabelo">📷 Foto</button>
+              <input id="sim-input" type="text" placeholder="Ex.: Oi! Quero fazer progressiva sem formol, quanto custa?" />
               <button type="submit" class="btn btn-primary">Enviar</button>
             </form>
           </div>
         </section>
 
-        <!-- 6. SERVIÇOS & AJUSTES -->
+        <!-- 6. SERVIÇOS & AJUSTES (Spike 1 — Abas Cabelo | Unhas + Tabela Editorial) -->
         <section id="view-services" class="view">
-          <div class="grid-two">
-            <article class="card">
-              <div class="card-header">
+          <div class="services-layout">
+            <article class="card services-main-card">
+              <div class="card-header services-card-header">
                 <div>
                   <h2>Catálogo de Serviços</h2>
-                  <span class="muted-sm">Valores e durações sincronizados com IA e Agenda</span>
+                  <span class="muted-sm">Tabelas de valores, orçamentos por foto e durações sincronizados com a IA</span>
                 </div>
                 <button id="new-service-btn" class="btn btn-primary btn-sm">+ Novo serviço</button>
               </div>
-              <div id="services-catalog-list" class="service-grid"></div>
-            </article>
-
-            <article class="card">
-              <div class="card-header">
-                <div>
-                  <h2>Informações do Studio</h2>
-                  <span class="muted-sm">Regras aplicadas pela IA e Agenda</span>
+              <div class="services-tabs-bar">
+                <div id="service-category-tabs" class="segmented" role="tablist" aria-label="Categorias de serviços">
+                  <button class="seg-btn active" data-service-tab="cabelo">Cabelo (0)</button>
+                  <button class="seg-btn" data-service-tab="unha">Unhas (0)</button>
                 </div>
-                <button id="edit-studio-btn" class="btn btn-outline btn-sm">Editar</button>
+                <span id="service-photo-count" class="pill pill-warn hidden">0 foto p/ orçamento</span>
               </div>
-              <div id="studio-info-list" class="info-list"></div>
+              <div id="services-catalog-list" class="editorial-catalog"></div>
             </article>
-          </div>
 
-          <article class="card">
-            <div class="card-header">
-              <div>
-                <h2>Lembretes Automáticos (WhatsApp)</h2>
-                <p id="reminders-desc" class="muted-sm">O agendador envia um lembrete automático 3 horas antes de cada horário confirmado.</p>
-              </div>
-              <button id="run-reminders-btn" class="btn btn-primary btn-sm">Disparar lembretes pendentes</button>
+            <div class="services-side-col">
+              <article class="card">
+                <div class="card-header">
+                  <div>
+                    <h2>Informações do Studio</h2>
+                    <span class="muted-sm">Regras aplicadas pela IA e Agenda</span>
+                  </div>
+                  <button id="edit-studio-btn" class="btn btn-outline btn-sm">Editar</button>
+                </div>
+                <div id="studio-info-list" class="info-list"></div>
+              </article>
+
+              <article class="card">
+                <div class="card-header">
+                  <div>
+                    <h2>Lembretes Automáticos</h2>
+                    <p id="reminders-desc" class="muted-sm">O agendador envia um lembrete automático 3 horas antes de cada horário confirmado.</p>
+                  </div>
+                </div>
+                <button id="run-reminders-btn" class="btn btn-primary btn-sm btn-full">Disparar lembretes pendentes</button>
+                <div id="reminders-result" class="muted-sm"></div>
+              </article>
             </div>
-            <div id="reminders-result" class="muted-sm"></div>
-          </article>
+          </div>
         </section>
       </main>
     </div>
@@ -490,21 +509,49 @@
       <form id="service-form" class="modal-body">
         <label class="field">
           <span>Nome do serviço</span>
-          <input id="service-name" type="text" placeholder="Ex.: Cabelo (Hidratação)" required />
+          <input id="service-name" type="text" placeholder="Ex.: Hidratação" required />
         </label>
         <div class="form-row">
           <label class="field">
-            <span>Categoria</span>
-            <input id="service-category" type="text" placeholder="Ex.: cabelo, unha" value="cabelo" />
+            <span>Grupo</span>
+            <select id="service-category">
+              <option value="cabelo">Cabelo</option>
+              <option value="unha">Unhas</option>
+              <option value="geral">Geral</option>
+            </select>
           </label>
+          <label class="field">
+            <span>Subgrupo</span>
+            <input id="service-subcategory" type="text" placeholder="Ex.: Simples, Química, Tratamento" value="Simples" />
+          </label>
+        </div>
+        <div class="form-row">
           <label class="field">
             <span>Duração (minutos)</span>
             <input id="service-duration" type="number" min="5" max="720" step="5" value="60" required />
           </label>
+          <label class="field">
+            <span>Tipo de preço</span>
+            <select id="service-price-type">
+              <option value="fixed">Valor fixo</option>
+              <option value="from">A partir de</option>
+              <option value="range">Faixa (De ... a ...)</option>
+            </select>
+          </label>
         </div>
-        <label class="field">
-          <span>Valor (R$)</span>
-          <input id="service-price" type="number" min="0" step="0.01" value="50" required />
+        <div class="form-row">
+          <label class="field">
+            <span id="service-price-label">Valor (R$)</span>
+            <input id="service-price" type="number" min="0" step="0.01" value="50" required />
+          </label>
+          <label id="service-price-max-wrap" class="field hidden">
+            <span>Valor máximo (R$)</span>
+            <input id="service-price-max" type="number" min="0" step="0.01" placeholder="Ex.: 60" />
+          </label>
+        </div>
+        <label class="checkbox-field">
+          <input id="service-requires-photo" type="checkbox" />
+          <span>Exige foto do cabelo para avaliação e orçamento da dona</span>
         </label>
         <label class="field">
           <span>Palavras-chave / sinônimos (separados por vírgula)</span>

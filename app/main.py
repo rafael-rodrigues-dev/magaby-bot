@@ -1,3 +1,4 @@
+import base64
 import logging
 import re
 import unicodedata
@@ -17,6 +18,7 @@ from app.catalog import (
     STUDIO_INFO,
     apply_service_item,
     apply_studio_info,
+    format_brl,
     remove_service_item,
     resolve_services,
     summarize_services,
@@ -75,8 +77,10 @@ def require_admin_key(x_api_key: str = Header(default="")) -> None:
 
 class SimulateRequest(BaseModel):
     phone: str = "5511999990000"
-    message: str
+    message: str = ""
     history: list[dict[str, str]] = Field(default_factory=list)
+    image_base64: str | None = None
+    image_mime: str = "image/jpeg"
 
 
 class CreateAppointmentRequest(BaseModel):
@@ -107,16 +111,24 @@ class ServicePayload(BaseModel):
     id: str | None = None
     name: str = Field(min_length=1)
     category: str = "geral"
+    subcategory: str = "Geral"
     duration_minutes: int = Field(ge=5, le=720)
     price_brl: float = Field(ge=0)
+    price_type: str = "fixed"
+    price_max_brl: float | None = Field(default=None, ge=0)
+    requires_photo_quote: bool = False
     aliases: list[str] = Field(default_factory=list)
 
 
 class UpdateServiceRequest(BaseModel):
     name: str | None = None
     category: str | None = None
+    subcategory: str | None = None
     duration_minutes: int | None = Field(default=None, ge=5, le=720)
     price_brl: float | None = Field(default=None, ge=0)
+    price_type: str | None = None
+    price_max_brl: float | None = Field(default=None, ge=0)
+    requires_photo_quote: bool | None = None
     aliases: list[str] | None = None
 
 
@@ -160,22 +172,251 @@ def _catalog_payload() -> dict[str, Any]:
             "buffer_minutes": STUDIO_INFO["buffer_minutes"],
             "reminder_hours_before": STUDIO_INFO["reminder_hours_before"],
             "requires_deposit": STUDIO_INFO["requires_deposit"],
+            "owner_whatsapp_number": settings.owner_whatsapp_number,
         },
         "services": [
             {
                 "id": item.id,
                 "name": item.name,
                 "category": item.category,
+                "subcategory": item.subcategory,
                 "duration_minutes": item.duration_minutes,
                 "duration_label": item.duration_label,
                 "price_brl": item.price_brl,
+                "price_type": item.price_type,
+                "price_max_brl": item.price_max_brl,
                 "price_label": item.price_label,
+                "requires_photo_quote": item.requires_photo_quote,
                 "aliases": list(item.aliases),
             }
             for item in SERVICES.values()
         ],
         "funnel_stages": list(FUNNEL_STAGES),
     }
+
+
+def _digits_only(phone: str) -> str:
+    return re.sub(r"\D", "", phone or "")
+
+
+def _is_owner_phone(sender_phone: str) -> bool:
+    owner_digits = _digits_only(settings.owner_whatsapp_number)
+    sender_digits = _digits_only(sender_phone)
+    if not owner_digits or not sender_digits:
+        return False
+    if sender_digits == owner_digits:
+        return True
+    # Handle Brazil 9th-digit variation (55 + DD + 9 + 8 digits vs 55 + DD + 8 digits)
+    def _strip_br_nine(d: str) -> str:
+        if d.startswith("55") and len(d) == 13 and d[4] == "9":
+            return d[:4] + d[5:]
+        return d
+
+    return _strip_br_nine(sender_digits) == _strip_br_nine(owner_digits)
+
+
+def _parse_owner_quote_reply(text: str) -> tuple[int | None, float | None, str]:
+    """Parse owner's quote reply such as '150', 'R$ 150,00', '#3 160 cabelo longo'."""
+    raw = (text or "").strip()
+    if not raw:
+        return None, None, ""
+
+    quote_id: int | None = None
+    working = raw
+    id_match = re.search(r"#\s*(\d+)", working)
+    if id_match:
+        quote_id = int(id_match.group(1))
+        working = (working[: id_match.start()] + " " + working[id_match.end() :]).strip()
+
+    price_match = re.search(r"(?:r\$\s*)?(\d{1,5}(?:[.,]\d{1,2})?)", working, flags=re.IGNORECASE)
+    if not price_match:
+        return quote_id, None, working
+
+    num_str = price_match.group(1).replace(",", ".")
+    try:
+        price = float(num_str)
+    except ValueError:
+        return quote_id, None, working
+
+    remainder = (working[: price_match.start()] + " " + working[price_match.end() :]).strip()
+    remainder = re.sub(r"^(?:reais|real|rs|r\$|:|-|–|\.)+\s*", "", remainder, flags=re.IGNORECASE).strip()
+    return quote_id, price, remainder
+
+
+async def _handle_owner_quote_reply(text: str, client: Any) -> bool:
+    """Handle owner replies to pending hair-photo quote requests.
+
+    Returns True if the message was handled as a quote response, False otherwise.
+    """
+    pending = db.get_pending_owner_quotes()
+    if not pending:
+        return False
+
+    quote_id, price, owner_notes = _parse_owner_quote_reply(text)
+    if price is None or price <= 0:
+        lines = ["📋 *Orçamentos aguardando seu valor:*"]
+        for q in pending[:5]:
+            q_serv = " + ".join(q.get("services") or [])
+            lines.append(f"- *#{q['id']}* — {q.get('customer_name') or q['phone']} ({q_serv})")
+        lines.append("\nResponda com o valor (ex.: `150` ou `#1 150 cabelo bem longo`).")
+        await client.send_text(settings.owner_whatsapp_number, "\n".join(lines))
+        return True
+
+    target_quote = None
+    if quote_id is not None:
+        target_quote = db.get_quote_by_id(quote_id)
+        if not target_quote or target_quote.get("status") != "awaiting_owner":
+            await client.send_text(
+                settings.owner_whatsapp_number,
+                f"⚠️ Não encontrei orçamento pendente *#{quote_id}*. Verifique o número e tente novamente.",
+            )
+            return True
+    else:
+        target_quote = pending[0]
+
+    updated = db.set_quote_price(int(target_quote["id"]), price, owner_notes=owner_notes)
+    if not updated:
+        return True
+
+    customer_phone = updated["phone"]
+    customer_name = updated.get("customer_name") or (db.get_contact(customer_phone) or {}).get("name", "")
+    services_str = " + ".join(updated.get("services") or [])
+    price_label = format_brl(price)
+
+    name_part = f", {customer_name.split()[0]}" if customer_name else ""
+    notes_part = f"\n📝 Observação da {STUDIO_INFO['owner']}: {owner_notes}" if owner_notes else ""
+    customer_msg = (
+        f"Oi{name_part}! ✨ A {STUDIO_INFO['owner']} avaliou a foto do seu cabelo para *{services_str}*!\n\n"
+        f"💰 O valor do orçamento ficou em *{price_label}*.{notes_part}\n\n"
+        f"Se estiver tudo certinho pra você, qual dia e horário prefere para agendarmos? 😊"
+    )
+
+    db.upsert_contact(
+        phone=customer_phone,
+        name=customer_name or None,
+        funnel_stage="Em negociação",
+        last_services=services_str,
+        last_total_value=price,
+        notes=owner_notes or None,
+    )
+    db.append_message(customer_phone, "model", customer_msg)
+
+    try:
+        sheets_service.upsert_customer(
+            phone=customer_phone,
+            name=customer_name,
+            funnel_stage="Em negociação",
+            services=services_str,
+            total_value=price,
+            status=f"Orçamento: {price_label}",
+            notes=owner_notes,
+        )
+    except Exception:
+        logger.exception("Erro ao sincronizar orçamento #%s no Google Sheets", updated["id"])
+
+    await client.send_text(customer_phone, customer_msg)
+    await client.send_text(
+        settings.owner_whatsapp_number,
+        f"✅ Orçamento *#{updated['id']}* ({price_label}) repassado para *{customer_name or customer_phone}*! "
+        f"Vou continuar o agendamento com ela por aqui.",
+    )
+    return True
+
+
+async def _handle_customer_quote_photo(
+    phone: str,
+    caption: str,
+    image_bytes: bytes | None,
+    image_mime: str,
+    client: Any,
+) -> bool:
+    """Forward a customer's hair photo to the salon owner for quote approval when applicable."""
+    active_quote = db.get_active_quote_for_phone(phone, statuses=("awaiting_photo", "awaiting_owner"))
+
+    # If no quote was formally opened yet, check if caption mentions a photo-quote service
+    if active_quote is None and caption:
+        resolved, _ = resolve_services([caption])
+        if resolved and any(item.requires_photo_quote for item in resolved):
+            contact = db.get_contact(phone) or {}
+            active_quote = db.create_or_update_quote_request(
+                phone=phone,
+                services=[item.name for item in resolved],
+                customer_name=contact.get("name", ""),
+                notes=caption,
+                status="awaiting_photo",
+            )
+
+    if active_quote is None:
+        return False
+
+    updated_quote = db.mark_quote_photo_received(
+        int(active_quote["id"]),
+        photo_mime=image_mime or "image/jpeg",
+        notes=caption,
+    )
+    contact = db.get_contact(phone) or {}
+    customer_name = updated_quote.get("customer_name") or contact.get("name") or "Não informado"
+    services_list = updated_quote.get("services") or []
+    services_str = " + ".join(services_list) if services_list else "Serviço de cabelo"
+
+    resolved_items, _ = resolve_services(services_list)
+    base_prices = ", ".join(f"{i.name} ({i.price_label})" for i in resolved_items) if resolved_items else "Sob avaliação"
+    notes_str = updated_quote.get("notes") or "Nenhuma"
+
+    owner_caption = (
+        f"📸 *Novo Orçamento p/ Aprovação (#{updated_quote['id']})*\n\n"
+        f"Cliente: {customer_name}\n"
+        f"WhatsApp: {phone}\n"
+        f"Serviço(s): {services_str}\n"
+        f"Tabela: {base_prices}\n"
+        f"Obs.: {notes_str}\n\n"
+        f"Responda aqui com o valor (ex.: `150` ou `#{updated_quote['id']} 150`) "
+        f"que eu repasso para a cliente e continuo o agendamento!"
+    )
+
+    if settings.owner_whatsapp_number:
+        try:
+            if image_bytes:
+                await client.send_image(
+                    settings.owner_whatsapp_number,
+                    image_bytes=image_bytes,
+                    mime_type=image_mime or "image/jpeg",
+                    caption=owner_caption,
+                )
+            else:
+                await client.send_text(settings.owner_whatsapp_number, owner_caption)
+        except Exception:
+            logger.exception("Erro ao enviar foto de orçamento #%s para a dona", updated_quote["id"])
+            try:
+                await client.send_text(
+                    settings.owner_whatsapp_number,
+                    owner_caption + "\n\n(Não foi possível anexar a foto automaticamente.)",
+                )
+            except Exception:
+                logger.exception("Erro no fallback de texto para a dona no orçamento #%s", updated_quote["id"])
+
+    user_hist = f"[Foto do cabelo enviada]{f': {caption}' if caption else ''}"
+    reply_msg = (
+        f"Recebi sua foto, obrigada! 📸✨ Já encaminhei para a {STUDIO_INFO['owner']} avaliar "
+        f"certinho o orçamento de *{services_str}*. Assim que ela me responder o valor, "
+        f"eu já te passo por aqui pra gente finalizar seu agendamento! 💖"
+    )
+    db.append_message(phone, "user", user_hist)
+    db.append_message(phone, "model", reply_msg)
+    try:
+        sheets_service.upsert_customer(
+            phone=phone,
+            name=customer_name if customer_name != "Não informado" else "",
+            funnel_stage="Em negociação",
+            services=services_str,
+            status="Aguardando orçamento da Maíne",
+            notes=caption,
+        )
+    except Exception:
+        logger.exception("Erro ao sincronizar foto de orçamento #%s no Google Sheets", updated_quote["id"])
+
+    await client.send_text(phone, reply_msg)
+    return True
 
 
 def _parse_iso_dt(value: str) -> datetime:
@@ -261,6 +502,9 @@ async def receive_whatsapp_webhook(request: Request) -> dict[str, str]:
 
                 if msg_type == "text":
                     user_text = msg.get("text", {}).get("body", "")
+                    if _is_owner_phone(phone):
+                        if await _handle_owner_quote_reply(user_text, whatsapp_client):
+                            continue
                 elif msg_type == "audio":
                     media_id = msg.get("audio", {}).get("id", "")
                     if media_id:
@@ -275,6 +519,16 @@ async def receive_whatsapp_webhook(request: Request) -> dict[str, str]:
                             continue
                 elif msg_type == "image":
                     caption = msg.get("image", {}).get("caption", "")
+                    media_id = msg.get("image", {}).get("id", "")
+                    img_bytes: bytes | None = None
+                    img_mime = "image/jpeg"
+                    if media_id:
+                        try:
+                            img_bytes, img_mime = await whatsapp_client.download_media(media_id)
+                        except Exception:
+                            logger.exception("Erro ao baixar imagem %s de %s", media_id, phone)
+                    if await _handle_customer_quote_photo(phone, caption, img_bytes, img_mime, whatsapp_client):
+                        continue
                     user_text = caption or "A cliente enviou uma foto (não obrigatória). Agradeça com carinho e continue o atendimento."
                 else:
                     await whatsapp_client.send_text(
@@ -359,13 +613,25 @@ async def receive_evolution_webhook(request: Request) -> dict[str, str]:
             return {"status": "audio_error"}
     elif "imageMessage" in msg:
         caption = (msg["imageMessage"] or {}).get("caption", "")
+        img_bytes: bytes | None = None
+        img_mime = (msg["imageMessage"] or {}).get("mimetype", "image/jpeg")
+        try:
+            img_bytes, img_mime = await evolution_client.download_media_from_message(data)
+        except Exception:
+            logger.exception("Erro ao baixar imagem via Evolution API de %s", phone)
+        if await _handle_customer_quote_photo(phone, caption, img_bytes, img_mime, evolution_client):
+            return {"status": "quote_photo_forwarded"}
         user_text = caption or "A cliente enviou uma foto (não obrigatória). Agradeça com carinho e continue o atendimento."
     else:
         await evolution_client.send_text(
             phone,
-            "Por aqui eu consigo te atender por texto ou áudio 😊. Como posso te ajudar?",
+            "Por aqui eu consigo te atender por texto, áudio ou foto 😊. Como posso te ajudar?",
         )
         return {"status": "unsupported_type"}
+
+    if user_text and _is_owner_phone(phone):
+        if await _handle_owner_quote_reply(user_text, evolution_client):
+            return {"status": "owner_quote_replied"}
 
     result = studio_agent.handle_message(
         phone=phone,
@@ -398,12 +664,37 @@ async def receive_evolution_webhook(request: Request) -> dict[str, str]:
 
 @app.post("/admin/simulate", dependencies=[Depends(require_admin_key)])
 async def simulate_message(body: SimulateRequest) -> dict[str, Any]:
-    return studio_agent.handle_message(
+    image_bytes: bytes | None = None
+    image_mime = (body.image_mime or "image/jpeg").split(";")[0].strip()
+    if body.image_base64:
+        b64 = body.image_base64
+        if "," in b64 and b64.startswith("data:"):
+            header, b64 = b64.split(",", 1)
+            if ":" in header and ";" in header:
+                image_mime = header.split(":", 1)[1].split(";", 1)[0].strip()
+        try:
+            image_bytes = base64.b64decode(b64)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Imagem inválida em base64.") from exc
+
+    if not body.message.strip() and image_bytes is None:
+        raise HTTPException(status_code=400, detail="Envie uma mensagem ou anexe uma foto.")
+
+    result = studio_agent.handle_message(
         phone=body.phone,
         user_text=body.message,
+        image_bytes=image_bytes,
+        image_mime_type=image_mime,
         simulate=True,
         history=body.history,
     )
+    if image_bytes is not None:
+        result["owner_forward_preview"] = (
+            f"No WhatsApp real, esta foto ({len(image_bytes) // 1024 or 1} KB, {image_mime}) seria enviada para "
+            f"{STUDIO_INFO['owner']} ({settings.owner_whatsapp_number or 'OWNER_WHATSAPP_NUMBER não definido'}) "
+            f"para aprovação do orçamento."
+        )
+    return result
 
 
 @app.get("/admin/contacts", dependencies=[Depends(require_admin_key)])
@@ -475,16 +766,24 @@ async def create_service(body: ServicePayload) -> dict[str, Any]:
         service_id=service_id,
         name=body.name.strip(),
         category=body.category.strip() or "geral",
+        subcategory=body.subcategory.strip() or "Geral",
         duration_minutes=body.duration_minutes,
         price_brl=body.price_brl,
+        price_type=body.price_type.strip() or "fixed",
+        price_max_brl=body.price_max_brl,
+        requires_photo_quote=body.requires_photo_quote,
         aliases=aliases,
     )
     apply_service_item(
         service_id=service_id,
         name=body.name.strip(),
         category=body.category.strip() or "geral",
+        subcategory=body.subcategory.strip() or "Geral",
         duration_minutes=body.duration_minutes,
         price_brl=body.price_brl,
+        price_type=body.price_type.strip() or "fixed",
+        price_max_brl=body.price_max_brl,
+        requires_photo_quote=body.requires_photo_quote,
         aliases=aliases,
     )
     return {"status": "created", "service_id": service_id, "catalog": _catalog_payload()}
@@ -498,27 +797,48 @@ async def update_service(service_id: str, body: UpdateServiceRequest) -> dict[st
 
     new_name = body.name.strip() if body.name is not None and body.name.strip() else existing.name
     new_category = body.category.strip() if body.category is not None and body.category.strip() else existing.category
+    new_subcategory = body.subcategory.strip() if body.subcategory is not None and body.subcategory.strip() else existing.subcategory
     new_duration = body.duration_minutes if body.duration_minutes is not None else existing.duration_minutes
     new_price = body.price_brl if body.price_brl is not None else existing.price_brl
+    new_price_type = body.price_type.strip() if body.price_type is not None and body.price_type.strip() else existing.price_type
+    new_price_max = body.price_max_brl if body.price_max_brl is not None else existing.price_max_brl
+    if new_price_type != "range":
+        new_price_max = None
+    new_requires_photo = (
+        body.requires_photo_quote if body.requires_photo_quote is not None else existing.requires_photo_quote
+    )
     new_aliases = body.aliases if body.aliases is not None else list(existing.aliases)
 
     db.upsert_service(
         service_id=service_id,
         name=new_name,
         category=new_category,
+        subcategory=new_subcategory,
         duration_minutes=new_duration,
         price_brl=new_price,
+        price_type=new_price_type,
+        price_max_brl=new_price_max,
+        requires_photo_quote=new_requires_photo,
         aliases=new_aliases,
     )
     apply_service_item(
         service_id=service_id,
         name=new_name,
         category=new_category,
+        subcategory=new_subcategory,
         duration_minutes=new_duration,
         price_brl=new_price,
+        price_type=new_price_type,
+        price_max_brl=new_price_max,
+        requires_photo_quote=new_requires_photo,
         aliases=new_aliases,
     )
     return {"status": "updated", "service_id": service_id, "catalog": _catalog_payload()}
+
+
+@app.get("/admin/quotes", dependencies=[Depends(require_admin_key)])
+async def list_pending_quotes() -> list[dict[str, Any]]:
+    return db.get_pending_owner_quotes()
 
 
 @app.delete("/admin/services/{service_id}", dependencies=[Depends(require_admin_key)])

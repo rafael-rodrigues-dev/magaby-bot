@@ -8,12 +8,26 @@ TZ = ZoneInfo("America/Sao_Paulo")
 
 
 def test_resolve_services_and_combo_summary():
-    items, unknown = resolve_services(["escova", "unha em gel"])
+    items, unknown = resolve_services(["hidratação", "esmaltação em gel"])
     assert unknown == []
     summary = summarize_services(items)
-    assert summary["total_minutes"] == 240  # 1h + 3h
-    assert summary["total_price"] == 100.0  # R$ 50 + R$ 50
-    assert summary["total_price_label"] == "R$ 100,00"
+    assert summary["total_minutes"] == 120  # 1h + 1h
+    assert summary["total_price"] == 130.0  # R$ 75 + R$ 55
+    assert summary["total_price_label"] == "R$ 130,00"
+    assert summary["requires_photo_quote"] is False
+
+
+def test_photo_quote_flag_on_variable_hair_services():
+    items, unknown = resolve_services(["progressiva sem formol"])
+    assert unknown == []
+    assert items[0].id == "progressiva_sem_formol"
+    assert items[0].price_label == "A partir de R$ 140,00"
+    assert items[0].requires_photo_quote is True
+
+    escova_items, unknown = resolve_services(["escova"])
+    assert unknown == []
+    assert escova_items[0].price_label == "De R$ 40,00 a R$ 60,00"
+    assert escova_items[0].requires_photo_quote is True
 
 
 def test_closed_on_sunday():

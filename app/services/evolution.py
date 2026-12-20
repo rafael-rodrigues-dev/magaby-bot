@@ -46,6 +46,37 @@ class EvolutionClient:
                 resp.raise_for_status()
             return resp.json()
 
+    async def send_image(
+        self,
+        to: str,
+        image_bytes: bytes,
+        mime_type: str = "image/jpeg",
+        caption: str = "",
+    ) -> dict[str, Any] | None:
+        if not self._configured:
+            logger.info("[EVOLUTION IMAGEM SIMULADA -> %s] (%d bytes, %s) %s", to, len(image_bytes), mime_type, caption)
+            return None
+
+        clean_number = to.split("@")[0].replace("+", "").strip()
+        clean_mime = (mime_type or "image/jpeg").split(";")[0].strip()
+        ext = clean_mime.split("/")[-1] if "/" in clean_mime else "jpg"
+        b64_media = base64.b64encode(image_bytes).decode("ascii")
+        url = f"{self.base_url}/message/sendMedia/{self.instance}"
+        payload = {
+            "number": clean_number,
+            "mediatype": "image",
+            "mimetype": clean_mime,
+            "caption": caption[:1024],
+            "media": b64_media,
+            "fileName": f"cabelo.{ext}",
+        }
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.post(url, headers=self._headers, json=payload)
+            if resp.status_code >= 400:
+                logger.error("Erro ao enviar imagem via Evolution API (%s): %s", resp.status_code, resp.text)
+                resp.raise_for_status()
+            return resp.json()
+
     async def mark_as_read(self, message_id: str) -> None:
         # Optional in Evolution API; no-op keeps interface compatible with WhatsAppClient
         return None

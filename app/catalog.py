@@ -2,6 +2,10 @@ from dataclasses import dataclass
 from datetime import time
 
 
+def format_brl(value: float) -> str:
+    return f"R$ {value:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
 @dataclass(frozen=True)
 class ServiceItem:
     id: str
@@ -10,6 +14,10 @@ class ServiceItem:
     duration_minutes: int
     price_brl: float
     aliases: tuple[str, ...] = ()
+    subcategory: str = "Geral"
+    price_type: str = "fixed"  # "fixed" | "from" | "range"
+    price_max_brl: float | None = None
+    requires_photo_quote: bool = False
 
     @property
     def duration_label(self) -> str:
@@ -23,7 +31,11 @@ class ServiceItem:
 
     @property
     def price_label(self) -> str:
-        return f"R$ {self.price_brl:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+        if self.price_type == "range" and self.price_max_brl is not None:
+            return f"De {format_brl(self.price_brl)} a {format_brl(self.price_max_brl)}"
+        if self.price_type == "from":
+            return f"A partir de {format_brl(self.price_brl)}"
+        return format_brl(self.price_brl)
 
 
 STUDIO_INFO = {
@@ -44,40 +56,252 @@ STUDIO_INFO = {
     "requires_deposit": False,
 }
 
-SERVICES: dict[str, ServiceItem] = {
-    "progressiva": ServiceItem(
-        id="progressiva",
-        name="Cabelo (Progressiva)",
+DEFAULT_SERVICES: dict[str, ServiceItem] = {
+    # ==================== CABELO ====================
+    "escova": ServiceItem(
+        id="escova",
+        name="Escova",
         category="cabelo",
-        duration_minutes=180,
-        price_brl=180.0,
-        aliases=("progressiva", "cabelo progressiva", "escova progressiva"),
+        subcategory="Simples",
+        duration_minutes=60,
+        price_brl=40.0,
+        price_type="range",
+        price_max_brl=60.0,
+        requires_photo_quote=True,
+        aliases=("escova", "cabelo escova", "escova simples"),
+    ),
+    "corte_com_escova": ServiceItem(
+        id="corte_com_escova",
+        name="Corte com Escova",
+        category="cabelo",
+        subcategory="Simples",
+        duration_minutes=90,
+        price_brl=65.0,
+        price_type="from",
+        requires_photo_quote=True,
+        aliases=("corte com escova", "corte e escova", "corte"),
+    ),
+    "chapinha": ServiceItem(
+        id="chapinha",
+        name="Chapinha",
+        category="cabelo",
+        subcategory="Adicionais",
+        duration_minutes=30,
+        price_brl=20.0,
+        aliases=("chapinha", "prancha"),
+    ),
+    "babyliss": ServiceItem(
+        id="babyliss",
+        name="Babyliss",
+        category="cabelo",
+        subcategory="Adicionais",
+        duration_minutes=30,
+        price_brl=20.0,
+        aliases=("babyliss", "baby liss", "cachos"),
+    ),
+    "retoque_de_raiz": ServiceItem(
+        id="retoque_de_raiz",
+        name="Retoque de Raiz",
+        category="cabelo",
+        subcategory="Química",
+        duration_minutes=120,
+        price_brl=70.0,
+        price_type="from",
+        requires_photo_quote=True,
+        aliases=("retoque de raiz", "retoque raiz", "raiz"),
     ),
     "botox": ServiceItem(
         id="botox",
-        name="Cabelo (Botox)",
+        name="Botox",
         category="cabelo",
+        subcategory="Química",
         duration_minutes=180,
-        price_brl=180.0,
+        price_brl=120.0,
+        price_type="from",
+        requires_photo_quote=True,
         aliases=("botox", "botox capilar", "cabelo botox"),
     ),
-    "escova": ServiceItem(
-        id="escova",
-        name="Cabelo (Escova)",
+    "progressiva_formol": ServiceItem(
+        id="progressiva_formol",
+        name="Progressiva Formol",
         category="cabelo",
-        duration_minutes=60,
-        price_brl=50.0,
-        aliases=("escova", "cabelo escova"),
-    ),
-    "unha_gel": ServiceItem(
-        id="unha_gel",
-        name="Unha em Gel",
-        category="unha",
+        subcategory="Química",
         duration_minutes=180,
-        price_brl=50.0,
-        aliases=("unha em gel", "unha gel", "unha", "gel"),
+        price_brl=130.0,
+        price_type="from",
+        requires_photo_quote=True,
+        aliases=("progressiva formol", "progressiva com formol", "progressiva"),
+    ),
+    "progressiva_sem_formol": ServiceItem(
+        id="progressiva_sem_formol",
+        name="Progressiva Sem Formol",
+        category="cabelo",
+        subcategory="Química",
+        duration_minutes=180,
+        price_brl=140.0,
+        price_type="from",
+        requires_photo_quote=True,
+        aliases=("progressiva sem formol", "progressiva organica", "progressiva orgânica"),
+    ),
+    "hidratacao": ServiceItem(
+        id="hidratacao",
+        name="Hidratação",
+        category="cabelo",
+        subcategory="Tratamento",
+        duration_minutes=60,
+        price_brl=75.0,
+        aliases=("hidratacao", "hidratação", "hidratação capilar"),
+    ),
+    "nutricao": ServiceItem(
+        id="nutricao",
+        name="Nutrição",
+        category="cabelo",
+        subcategory="Tratamento",
+        duration_minutes=60,
+        price_brl=80.0,
+        aliases=("nutricao", "nutrição", "nutrição capilar"),
+    ),
+    "reconstrucao": ServiceItem(
+        id="reconstrucao",
+        name="Reconstrução",
+        category="cabelo",
+        subcategory="Tratamento",
+        duration_minutes=60,
+        price_brl=90.0,
+        aliases=("reconstrucao", "reconstrução", "reconstrução capilar"),
+    ),
+    "cronograma_capilar": ServiceItem(
+        id="cronograma_capilar",
+        name="Cronograma Capilar",
+        category="cabelo",
+        subcategory="Tratamento",
+        duration_minutes=90,
+        price_brl=210.0,
+        aliases=("cronograma capilar", "cronograma"),
+    ),
+    # ==================== UNHAS ====================
+    "esmaltacao_gel": ServiceItem(
+        id="esmaltacao_gel",
+        name="Esmaltação em Gel",
+        category="unha",
+        subcategory="Simples",
+        duration_minutes=60,
+        price_brl=55.0,
+        aliases=("esmaltacao em gel", "esmaltação em gel", "esmaltacao gel", "unha em gel"),
+    ),
+    "blindagem": ServiceItem(
+        id="blindagem",
+        name="Blindagem",
+        category="unha",
+        subcategory="Simples",
+        duration_minutes=90,
+        price_brl=65.0,
+        aliases=("blindagem", "blindagem de unhas"),
+    ),
+    "banho_gel": ServiceItem(
+        id="banho_gel",
+        name="Banho de Gel",
+        category="unha",
+        subcategory="Simples",
+        duration_minutes=120,
+        price_brl=75.0,
+        aliases=("banho de gel", "banho gel"),
+    ),
+    "molde_f1": ServiceItem(
+        id="molde_f1",
+        name="Molde F1",
+        category="unha",
+        subcategory="Alongamentos",
+        duration_minutes=180,
+        price_brl=130.0,
+        aliases=("molde f1", "alongamento molde f1", "f1"),
+    ),
+    "fibra_de_vidro": ServiceItem(
+        id="fibra_de_vidro",
+        name="Fibra de Vidro",
+        category="unha",
+        subcategory="Alongamentos",
+        duration_minutes=180,
+        price_brl=130.0,
+        aliases=("fibra de vidro", "alongamento fibra de vidro", "fibra"),
+    ),
+    "soft_gel": ServiceItem(
+        id="soft_gel",
+        name="Soft Gel",
+        category="unha",
+        subcategory="Alongamentos",
+        duration_minutes=120,
+        price_brl=90.0,
+        aliases=("soft gel", "alongamento soft gel"),
+    ),
+    "manutencao_banho_gel": ServiceItem(
+        id="manutencao_banho_gel",
+        name="Manutenção — Banho de Gel",
+        category="unha",
+        subcategory="Manutenção",
+        duration_minutes=90,
+        price_brl=65.0,
+        aliases=("manutencao banho de gel", "manutenção banho de gel"),
+    ),
+    "manutencao_molde_f1": ServiceItem(
+        id="manutencao_molde_f1",
+        name="Manutenção — Molde F1",
+        category="unha",
+        subcategory="Manutenção",
+        duration_minutes=120,
+        price_brl=95.0,
+        aliases=("manutencao molde f1", "manutenção molde f1"),
+    ),
+    "manutencao_fibra_de_vidro": ServiceItem(
+        id="manutencao_fibra_de_vidro",
+        name="Manutenção — Fibra de Vidro",
+        category="unha",
+        subcategory="Manutenção",
+        duration_minutes=120,
+        price_brl=95.0,
+        aliases=("manutencao fibra de vidro", "manutenção fibra de vidro"),
+    ),
+    "encapsulada": ServiceItem(
+        id="encapsulada",
+        name="Encapsulada",
+        category="unha",
+        subcategory="Adicionais",
+        duration_minutes=15,
+        price_brl=5.0,
+        aliases=("encapsulada", "unha encapsulada"),
+    ),
+    "francesinha": ServiceItem(
+        id="francesinha",
+        name="Francesinha",
+        category="unha",
+        subcategory="Adicionais",
+        duration_minutes=15,
+        price_brl=5.0,
+        aliases=("francesinha",),
+    ),
+    "po_cromado": ServiceItem(
+        id="po_cromado",
+        name="Pó Cromado",
+        category="unha",
+        subcategory="Adicionais",
+        duration_minutes=15,
+        price_brl=5.0,
+        aliases=("po cromado", "pó cromado", "cromado"),
+    ),
+    "remocao": ServiceItem(
+        id="remocao",
+        name="Remoção",
+        category="unha",
+        subcategory="Extra",
+        duration_minutes=45,
+        price_brl=30.0,
+        aliases=("remocao", "remoção", "retirada"),
     ),
 }
+
+SERVICES: dict[str, ServiceItem] = dict(DEFAULT_SERVICES)
+
+LEGACY_V1_SERVICE_IDS = {"progressiva", "botox", "escova", "unha_gel"}
 
 FUNNEL_STAGES = (
     "Entrou em contato",
@@ -108,10 +332,15 @@ def resolve_services(service_ids_or_names: list[str]) -> tuple[list[ServiceItem]
                     matched = item
                     break
         if matched is None:
+            # Prefer longest matching alias first so "progressiva sem formol" wins over "progressiva"
+            candidates: list[tuple[int, ServiceItem]] = []
             for item in SERVICES.values():
-                if any(alias in key for alias in item.aliases) or item.id in key:
-                    matched = item
-                    break
+                for alias in (*item.aliases, item.id, item.name.lower()):
+                    if alias and alias in key:
+                        candidates.append((len(alias), item))
+            if candidates:
+                candidates.sort(key=lambda pair: pair[0], reverse=True)
+                matched = candidates[0][1]
 
         if matched is None:
             unknown.append(raw)
@@ -125,20 +354,33 @@ def resolve_services(service_ids_or_names: list[str]) -> tuple[list[ServiceItem]
 def summarize_services(items: list[ServiceItem]) -> dict:
     total_minutes = sum(i.duration_minutes for i in items)
     total_price = sum(i.price_brl for i in items)
+    requires_photo_quote = any(i.requires_photo_quote for i in items)
     return {
         "service_ids": [i.id for i in items],
         "service_names": [i.name for i in items],
         "total_minutes": total_minutes,
         "total_price": total_price,
-        "total_price_label": f"R$ {total_price:,.2f}".replace(",", "X").replace(".", ",").replace("X", "."),
+        "total_price_label": format_brl(total_price),
+        "requires_photo_quote": requires_photo_quote,
     }
 
 
 def catalog_for_prompt() -> str:
-    lines = []
+    grouped: dict[tuple[str, str], list[ServiceItem]] = {}
     for s in SERVICES.values():
-        lines.append(f"- `{s.id}`: {s.name} — Duração: {s.duration_label} ({s.duration_minutes} min) | Valor: {s.price_label}")
-    return "\n".join(lines)
+        cat_label = "Cabelo" if s.category.lower() == "cabelo" else ("Unhas" if s.category.lower() in {"unha", "unhas"} else s.category.title())
+        key = (cat_label, s.subcategory or "Geral")
+        grouped.setdefault(key, []).append(s)
+
+    lines: list[str] = []
+    for (cat_label, sub_label), items in grouped.items():
+        lines.append(f"\n**{cat_label} — {sub_label}**")
+        for s in items:
+            photo_tag = " [REQUER FOTO DO CABELO P/ ORÇAMENTO]" if s.requires_photo_quote else ""
+            lines.append(
+                f"- `{s.id}`: {s.name} — Duração: {s.duration_label} ({s.duration_minutes} min) | Valor: {s.price_label}{photo_tag}"
+            )
+    return "\n".join(lines).strip()
 
 
 def _format_open_days_label(weekdays: set[int]) -> str:
@@ -165,14 +407,22 @@ def apply_service_item(
     duration_minutes: int,
     price_brl: float,
     aliases: list[str] | tuple[str, ...] | None = None,
+    subcategory: str = "Geral",
+    price_type: str = "fixed",
+    price_max_brl: float | None = None,
+    requires_photo_quote: bool = False,
 ) -> ServiceItem:
     clean_aliases = tuple(dict.fromkeys([a.strip().lower() for a in (aliases or []) if a.strip()]))
     item = ServiceItem(
         id=service_id,
         name=name.strip(),
         category=category.strip() or "geral",
+        subcategory=(subcategory or "Geral").strip(),
         duration_minutes=int(duration_minutes),
         price_brl=float(price_brl),
+        price_type=(price_type or "fixed").strip(),
+        price_max_brl=float(price_max_brl) if price_max_brl is not None else None,
+        requires_photo_quote=bool(requires_photo_quote),
         aliases=clean_aliases,
     )
     SERVICES[service_id] = item
@@ -212,18 +462,27 @@ def apply_studio_info(updates: dict) -> None:
 
 
 def sync_catalog_from_db(db) -> None:
-    """Seed SQLite with defaults on first run, otherwise load saved catalog & studio info into memory."""
+    """Seed SQLite with defaults on first run (or auto-upgrade legacy v1 seed), otherwise load saved catalog into memory."""
     existing_services = db.list_services()
-    if not existing_services:
-        for item in SERVICES.values():
+    existing_ids = {row["id"] for row in existing_services}
+
+    if not existing_services or existing_ids == LEGACY_V1_SERVICE_IDS:
+        db.clear_services()
+        SERVICES.clear()
+        for item in DEFAULT_SERVICES.values():
             db.upsert_service(
                 service_id=item.id,
                 name=item.name,
                 category=item.category,
+                subcategory=item.subcategory,
                 duration_minutes=item.duration_minutes,
                 price_brl=item.price_brl,
+                price_type=item.price_type,
+                price_max_brl=item.price_max_brl,
+                requires_photo_quote=item.requires_photo_quote,
                 aliases=list(item.aliases),
             )
+            SERVICES[item.id] = item
     else:
         SERVICES.clear()
         for row in existing_services:
@@ -231,8 +490,12 @@ def sync_catalog_from_db(db) -> None:
                 service_id=row["id"],
                 name=row["name"],
                 category=row["category"],
+                subcategory=row.get("subcategory") or "Geral",
                 duration_minutes=row["duration_minutes"],
                 price_brl=row["price_brl"],
+                price_type=row.get("price_type") or "fixed",
+                price_max_brl=row.get("price_max_brl"),
+                requires_photo_quote=bool(row.get("requires_photo_quote")),
                 aliases=row.get("aliases") or [],
             )
 

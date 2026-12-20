@@ -5,7 +5,7 @@ from typing import Any
 from google import genai
 from google.genai import types
 
-from app.catalog import FUNNEL_STAGES, STUDIO_INFO, catalog_for_prompt, resolve_services, summarize_services
+from app.catalog import FUNNEL_STAGES, STUDIO_INFO, catalog_for_prompt, format_brl, resolve_services, summarize_services
 from app.config import Settings
 from app.database import Database
 from app.services.google_calendar import GoogleCalendarService
@@ -14,7 +14,12 @@ from app.services.google_sheets import GoogleSheetsService
 logger = logging.getLogger(__name__)
 
 
-def build_system_prompt(now: datetime, phone: str, customer_name: str = "") -> str:
+def build_system_prompt(
+    now: datetime,
+    phone: str,
+    customer_name: str = "",
+    active_quote: dict[str, Any] | None = None,
+) -> str:
     weekday_pt = [
         "segunda-feira",
         "terça-feira",
@@ -26,6 +31,34 @@ def build_system_prompt(now: datetime, phone: str, customer_name: str = "") -> s
     ][now.weekday()]
     name_line = f"Nome já conhecido da cliente: {customer_name}." if customer_name else "Ainda não sabemos o nome da cliente; peça com carinho antes de confirmar o agendamento."
 
+    quote_section = ""
+    if active_quote:
+        q_services = " + ".join(active_quote.get("services") or [])
+        q_status = active_quote.get("status", "")
+        if q_status == "awaiting_photo":
+            quote_section = (
+                f"\n### Orçamento em andamento desta cliente (#{active_quote['id']})\n"
+                f"- Serviço(s): {q_services}\n"
+                f"- Status: **Aguardando foto do cabelo da cliente** para enviar à {STUDIO_INFO['owner']} aprovar o valor.\n"
+                f"- Lembre a cliente com carinho de enviar uma foto atual do cabelo antes de fechar o agendamento.\n"
+            )
+        elif q_status == "awaiting_owner":
+            quote_section = (
+                f"\n### Orçamento em andamento desta cliente (#{active_quote['id']})\n"
+                f"- Serviço(s): {q_services}\n"
+                f"- Status: **Foto já recebida e enviada para {STUDIO_INFO['owner']} avaliar**.\n"
+                f"- Ainda NÃO temos o valor aprovado; avise com carinho que assim que a {STUDIO_INFO['owner']} responder o orçamento, você repassa por aqui.\n"
+            )
+        elif q_status == "quoted" and active_quote.get("quoted_price") is not None:
+            q_price = format_brl(float(active_quote["quoted_price"]))
+            q_notes = f" | Obs. da {STUDIO_INFO['owner']}: {active_quote['owner_notes']}" if active_quote.get("owner_notes") else ""
+            quote_section = (
+                f"\n### Orçamento APROVADO para esta cliente (#{active_quote['id']})\n"
+                f"- Serviço(s): {q_services}\n"
+                f"- **Valor aprovado pela {STUDIO_INFO['owner']}: {q_price}**{q_notes}\n"
+                f"- Já pode prosseguir normalmente com consulta de horários e `book_appointment` usando este valor aprovado!\n"
+            )
+
     return f"""Você é a assistente virtual acolhedora, simpática e descontraída do studio **{STUDIO_INFO['name']}** ✨.
 Use emojis com moderação e naturalidade (sem exagerar), fale em português do Brasil natural e objetivo, perfeito para WhatsApp.
 
@@ -33,31 +66,39 @@ Use emojis com moderação e naturalidade (sem exagerar), fale em português do 
 Hoje é {weekday_pt}, {now.strftime('%d/%m/%Y')} e agora são {now.strftime('%H:%M')} (fuso {now.tzinfo}).
 Telefone da cliente nesta conversa: {phone}.
 {name_line}
-
+{quote_section}
 ### Informações do studio
 - Nome: {STUDIO_INFO['name']}
 - Profissional responsável: {STUDIO_INFO['owner']} (única profissional que atende)
 - Endereço: {STUDIO_INFO['address']}
-- Horário de funcionamento: {STUDIO_INFO['open_days_label']}, das 08:00 às 19:00 (domingo fechado)
-- Último horário permitido para início: **19:00** (mesmo que o serviço termine após as 19:00)
+- Horário de funcionamento: {STUDIO_INFO['open_days_label']}, das {STUDIO_INFO['open_time'].strftime('%H:%M')} às {STUDIO_INFO['close_time'].strftime('%H:%M')}
+- Último horário permitido para início: **{STUDIO_INFO['close_time'].strftime('%H:%M')}** (mesmo que o serviço termine após esse horário)
 - Pagamento: {STUDIO_INFO['payment_methods']}
 - Estacionamento: {STUDIO_INFO['parking']}
 - Instagram: {STUDIO_INFO['instagram']}
 - Não exige pagamento antecipado / sinal.
-- Cancelamento: recomendamos avisar com antecedência. O studio envia lembrete automático 3h antes do horário.
+- Cancelamento: recomendamos avisar com antecedência. O studio envia lembrete automático {STUDIO_INFO['reminder_hours_before']}h antes do horário.
 
 ### Serviços e valores
 {catalog_for_prompt()}
 
+### Regra de Orçamento por Foto (MUITO IMPORTANTE)
+- Os serviços marcados com `[REQUER FOTO DO CABELO P/ ORÇAMENTO]` têm valor variável ("A partir de" ou faixa de valor) conforme comprimento e volume do cabelo.
+- Sempre que a cliente demonstrar interesse em fazer ou quiser o orçamento de um desses serviços e ainda **não** houver orçamento aprovado pela {STUDIO_INFO['owner']}:
+  1. Informe o valor inicial da tabela (ex.: "a partir de R$ 130,00") e chame **`request_photo_quote`** passando os `service_ids` desejados (e o nome da cliente, se já souber).
+  2. **Peça com carinho uma foto atual do cabelo** (de costas, em boa iluminação) para a {STUDIO_INFO['owner']} avaliar e aprovar o valor certinho do orçamento.
+  3. **NÃO finalize o agendamento (`book_appointment`)** antes de receber a foto e o orçamento aprovado pela {STUDIO_INFO['owner']}.
+  4. Assim que o orçamento estiver aprovado (seção "Orçamento APROVADO"), repasse/confirme o valor exato aprovado e prossiga normalmente com o agendamento!
+- Para serviços de valor fixo (sem `[REQUER FOTO DO CABELO P/ ORÇAMENTO]`), **não** peça foto — siga direto para o agendamento.
+
 ### Regras de agendamento (MUITO IMPORTANTE)
-- A cliente pode agendar **mais de um serviço** no mesmo atendimento (ex.: escova + unha em gel). A duração total é a soma dos serviços.
-- Sempre respeite **6 horas de antecedência mínima**.
-- Há **30 minutos de intervalo** entre atendimentos para organizar o espaço (as ferramentas já validam isso).
+- A cliente pode agendar **mais de um serviço** no mesmo atendimento (ex.: hidratação + esmaltação em gel). A duração total é a soma dos serviços.
+- Sempre respeite **{STUDIO_INFO['min_advance_hours']} horas de antecedência mínima**.
+- Há **{STUDIO_INFO['buffer_minutes']} minutos de intervalo** entre atendimentos para organizar o espaço (as ferramentas já validam isso).
 - **NUNCA invente horários livres.** Sempre chame `check_availability` antes de oferecer horários.
 - Ao listar horários disponíveis para a cliente, mostre **apenas o horário de início** (ex.: `16:00`, `16:30`, `17:00`), **sem** mostrar o horário de término (não escreva `16:00 às 19:00`).
 - Antes de chamar `book_appointment`, confirme com a cliente: **nome**, **serviço(s)**, **data e hora** e **valor total**.
 - Se a cliente enviar áudio, responda ao conteúdo do áudio normalmente.
-- Fotos não são obrigatórias.
 
 ### Funil de vendas (Google Sheets)
 - Use `update_customer_funnel` sempre que perceber mudança clara na jornada:
@@ -70,7 +111,7 @@ Telefone da cliente nesta conversa: {phone}.
 ### Transbordo para atendimento humano (OBRIGATÓRIO)
 Pare e chame `handoff_to_human` imediatamente se a cliente:
 1. Fizer uma **reclamação** ou relatar problema com serviço anterior;
-2. Precisar de **avaliação de química ou cor complexa** (ex.: cabelo muito danificado, descoloração, compatibilidade de químicas, correção de cor);
+2. Precisar de **avaliação de química ou cor complexa** (ex.: cabelo muito danificado, descoloração, compatibilidade de químicas, correção de cor — **exceto** pedido normal de orçamento por foto para os serviços da tabela, que segue `request_photo_quote`);
 3. Pedir explicitamente para **falar com a Maíne / atendente humana**.
 
 Após chamar `handoff_to_human`, informe com acolhimento que você chamou a {STUDIO_INFO['owner']} para dar continuidade ao atendimento pessoalmente.
@@ -99,6 +140,8 @@ class StudioAgent:
         user_text: str = "",
         audio_bytes: bytes | None = None,
         audio_mime_type: str = "audio/ogg",
+        image_bytes: bytes | None = None,
+        image_mime_type: str = "image/jpeg",
         simulate: bool = False,
         history: list[dict[str, str]] | None = None,
     ) -> dict[str, Any]:
@@ -149,7 +192,7 @@ class StudioAgent:
             items, unknown = resolve_services(service_ids)
             if unknown or not items:
                 return {
-                    "error": f"Serviço(s) não reconhecido(s): {unknown}. Use IDs válidos: progressiva, botox, escova, unha_gel."
+                    "error": f"Serviço(s) não reconhecido(s): {unknown}. Consulte os IDs válidos na tabela de serviços."
                 }
 
             summary = summarize_services(items)
@@ -159,6 +202,7 @@ class StudioAgent:
                 "services": summary["service_names"],
                 "total_minutes": summary["total_minutes"],
                 "total_price_label": summary["total_price_label"],
+                "requires_photo_quote": summary["requires_photo_quote"],
                 "available_times": [
                     {
                         "start_iso": s.isoformat(),
@@ -167,6 +211,61 @@ class StudioAgent:
                     }
                     for s, e in slots
                 ],
+            }
+
+        def request_photo_quote(service_ids: list[str], customer_name: str = "", notes: str = "") -> dict[str, Any]:
+            """Registra um pedido de orçamento por foto para serviços com valor 'A partir de' ou variável.
+            Use antes de pedir a foto do cabelo à cliente para que, ao enviar a foto, ela seja encaminhada à Maíne."""
+            items, unknown = resolve_services(service_ids)
+            if unknown or not items:
+                return {"error": f"Serviço(s) não reconhecido(s): {unknown}."}
+
+            summary = summarize_services(items)
+            if not summary["requires_photo_quote"]:
+                return {
+                    "status": "not_required",
+                    "message": "Os serviços selecionados têm valor fixo e não precisam de foto para orçamento.",
+                    "total_price_label": summary["total_price_label"],
+                }
+
+            resolved_name = customer_name.strip() or contact.get("name", "")
+            services_str = " + ".join(summary["service_names"])
+            if simulate:
+                return {
+                    "status": "simulated_awaiting_photo",
+                    "services": summary["service_names"],
+                    "base_price_label": summary["total_price_label"],
+                    "message": "Modo simulador: peça uma foto atual do cabelo da cliente para avaliação do orçamento.",
+                }
+
+            quote = self.db.create_or_update_quote_request(
+                phone=phone,
+                services=summary["service_names"],
+                customer_name=resolved_name,
+                notes=notes,
+                status="awaiting_photo",
+            )
+            self.db.upsert_contact(
+                phone=phone,
+                name=resolved_name or None,
+                funnel_stage="Em negociação",
+                last_services=services_str,
+                notes=notes or None,
+            )
+            self.sheets.upsert_customer(
+                phone=phone,
+                name=resolved_name,
+                funnel_stage="Em negociação",
+                services=services_str,
+                status="Aguardando foto p/ orçamento",
+                notes=notes,
+            )
+            return {
+                "status": "awaiting_photo",
+                "quote_id": quote["id"],
+                "services": summary["service_names"],
+                "base_prices": [f"{i.name}: {i.price_label}" for i in items],
+                "instruction": "Peça com carinho uma foto atual do cabelo (de costas e bem iluminada) para enviar à Maíne aprovar o valor do orçamento.",
             }
 
         def book_appointment(customer_name: str, service_ids: list[str], start_iso: str) -> dict[str, Any]:
@@ -183,6 +282,39 @@ class StudioAgent:
                 return {"error": "start_iso inválido. Use formato ISO 8601."}
 
             summary = summarize_services(items)
+            final_price = float(summary["total_price"])
+            final_price_label = summary["total_price_label"]
+            used_quote_id: int | None = None
+
+            if summary["requires_photo_quote"] and not simulate:
+                existing_quote = self.db.get_active_quote_for_phone(
+                    phone, statuses=("quoted", "awaiting_owner", "awaiting_photo")
+                )
+                if existing_quote and existing_quote.get("status") == "quoted" and existing_quote.get("quoted_price") is not None:
+                    final_price = float(existing_quote["quoted_price"])
+                    final_price_label = format_brl(final_price)
+                    used_quote_id = int(existing_quote["id"])
+                elif existing_quote and existing_quote.get("status") == "awaiting_owner":
+                    return {
+                        "error": (
+                            f"A foto do cabelo já foi enviada para a {STUDIO_INFO['owner']}, mas ela ainda não respondeu "
+                            f"o valor do orçamento. Aguarde a resposta antes de confirmar o agendamento."
+                        )
+                    }
+                else:
+                    self.db.create_or_update_quote_request(
+                        phone=phone,
+                        services=summary["service_names"],
+                        customer_name=customer_name.strip() or contact.get("name", ""),
+                        status="awaiting_photo",
+                    )
+                    return {
+                        "error": (
+                            f"Serviço com valor variável ('A partir de'). Antes de agendar, peça uma foto atual do cabelo "
+                            f"da cliente para enviar à {STUDIO_INFO['owner']} aprovar o orçamento."
+                        )
+                    }
+
             available, reason = self.calendar.is_slot_available(start_dt, summary["total_minutes"])
             if not available:
                 return {"error": reason}
@@ -194,7 +326,7 @@ class StudioAgent:
                     "event_id": "simulado",
                     "customer_name": customer_name.strip(),
                     "services": summary["service_names"],
-                    "total_price_label": summary["total_price_label"],
+                    "total_price_label": final_price_label,
                     "start_label": local_start.strftime("%d/%m/%Y às %H:%M"),
                     "note": "Modo simulador: nenhum agendamento real foi criado.",
                 }
@@ -203,7 +335,7 @@ class StudioAgent:
                 customer_name=customer_name.strip(),
                 phone=phone,
                 services=summary["service_names"],
-                total_price_label=summary["total_price_label"],
+                total_price_label=final_price_label,
                 start_dt=start_dt,
                 duration_minutes=summary["total_minutes"],
             )
@@ -214,16 +346,18 @@ class StudioAgent:
                 customer_name=customer_name.strip(),
                 services=summary["service_names"],
                 total_minutes=summary["total_minutes"],
-                total_price=summary["total_price"],
+                total_price=final_price,
                 start_iso=created["start_iso"],
                 end_iso=created["end_iso"],
             )
+            if used_quote_id is not None:
+                self.db.mark_quote_booked(used_quote_id)
             self.db.upsert_contact(
                 phone=phone,
                 name=customer_name.strip(),
                 funnel_stage="Agendado",
                 last_services=services_str,
-                last_total_value=summary["total_price"],
+                last_total_value=final_price,
             )
             local_start = datetime.fromisoformat(created["start_iso"]).astimezone(self.settings.tz)
             self.sheets.upsert_customer(
@@ -231,7 +365,7 @@ class StudioAgent:
                 name=customer_name.strip(),
                 funnel_stage="Agendado",
                 services=services_str,
-                total_value=summary["total_price"],
+                total_value=final_price,
                 appointment_dt_str=local_start.strftime("%d/%m/%Y %H:%M"),
                 status="Confirmado",
             )
@@ -240,7 +374,7 @@ class StudioAgent:
                 "event_id": created["event_id"],
                 "customer_name": customer_name.strip(),
                 "services": summary["service_names"],
-                "total_price_label": summary["total_price_label"],
+                "total_price_label": final_price_label,
                 "start_label": local_start.strftime("%d/%m/%Y às %H:%M"),
             }
 
@@ -367,6 +501,7 @@ class StudioAgent:
 
         tools = [
             check_availability,
+            request_photo_quote,
             book_appointment,
             list_my_appointments,
             reschedule_appointment,
@@ -393,12 +528,28 @@ class StudioAgent:
             user_parts.append(types.Part.from_text(text=prompt_note))
             if not stored_user_text:
                 stored_user_text = "[Áudio enviado pela cliente]"
+        elif image_bytes is not None:
+            user_parts.append(types.Part.from_bytes(data=image_bytes, mime_type=image_mime_type))
+            if simulate:
+                prompt_note = (
+                    f"A cliente enviou esta foto do cabelo no Simulador (legenda: '{user_text.strip() or 'sem legenda'}'). "
+                    f"Confirme com carinho que recebeu a foto e explique que, no atendimento real no WhatsApp, "
+                    f"ela é encaminhada automaticamente para {STUDIO_INFO['owner']} "
+                    f"({self.settings.owner_whatsapp_number or 'número da dona'}) aprovar o valor do orçamento "
+                    f"antes de concluir o agendamento."
+                )
+            else:
+                prompt_note = user_text.strip() or "A cliente enviou esta foto. Agradeça com carinho e continue o atendimento."
+            user_parts.append(types.Part.from_text(text=prompt_note))
+            if not stored_user_text:
+                stored_user_text = "[Foto enviada pela cliente]"
         else:
             user_parts.append(types.Part.from_text(text=stored_user_text))
 
         contents.append(types.Content(role="user", parts=user_parts))
 
-        system_prompt = build_system_prompt(now, phone, contact.get("name", ""))
+        active_quote = None if simulate else self.db.get_active_quote_for_phone(phone)
+        system_prompt = build_system_prompt(now, phone, contact.get("name", ""), active_quote=active_quote)
         config = types.GenerateContentConfig(
             system_instruction=system_prompt,
             tools=tools,

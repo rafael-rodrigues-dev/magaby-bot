@@ -44,7 +44,7 @@ def test_admin_overview_and_appointments_flow(tmp_path, monkeypatch):
     assert ov.status_code == 200
     data = ov.json()
     assert data["stats"]["confirmed_appointments"] == 0
-    assert len(data["catalog"]["services"]) == 4
+    assert len(data["catalog"]["services"]) == 25
 
     # Find next weekday (not Sunday)
     target = date.today() + timedelta(days=2)
@@ -196,3 +196,93 @@ def test_services_and_studio_crud_sync(tmp_path, monkeypatch):
         catalog.STUDIO_INFO.clear()
         catalog.STUDIO_INFO.update(orig_studio)
         main.settings.reminder_hours_before = orig_reminder
+
+
+def test_photo_quote_end_to_end_owner_flow(tmp_path, monkeypatch):
+    test_db = Database(str(tmp_path / "quote_magaby.db"))
+    monkeypatch.setattr(main, "db", test_db)
+    monkeypatch.setattr(main.studio_agent, "db", test_db)
+    monkeypatch.setattr(main.sheets_service, "mock", True)
+    monkeypatch.setattr(main.settings, "owner_whatsapp_number", "5512997720122")
+
+    # Parsing and phone matching helpers
+    assert main._is_owner_phone("5512997720122") is True
+    assert main._is_owner_phone("551297720122") is True  # Brazil 9th digit variation
+    assert main._is_owner_phone("5511988887777") is False
+    assert main._parse_owner_quote_reply("#4 R$ 165,50 cabelo bem longo") == (4, 165.5, "cabelo bem longo")
+    assert main._parse_owner_quote_reply("150") == (None, 150.0, "")
+
+    sent_texts: list[tuple[str, str]] = []
+    sent_images: list[tuple[str, bytes, str, str]] = []
+
+    async def fake_download(_data):
+        return b"fake-jpeg-bytes", "image/jpeg"
+
+    async def fake_send_text(to, body):
+        sent_texts.append((to, body))
+        return {"ok": True}
+
+    async def fake_send_image(to, image_bytes, mime_type="image/jpeg", caption=""):
+        sent_images.append((to, image_bytes, mime_type, caption))
+        return {"ok": True}
+
+    monkeypatch.setattr(main.evolution_client, "download_media_from_message", fake_download)
+    monkeypatch.setattr(main.evolution_client, "send_text", fake_send_text)
+    monkeypatch.setattr(main.evolution_client, "send_image", fake_send_image)
+
+    # 1. Customer already requested Progressiva Sem Formol (awaiting_photo)
+    quote = test_db.create_or_update_quote_request(
+        phone="5512988881111",
+        services=["Progressiva Sem Formol"],
+        customer_name="Mariana Silva",
+        notes="Cabelo médio",
+        status="awaiting_photo",
+    )
+
+    client = TestClient(main.app)
+
+    # 2. Customer sends hair photo via Evolution webhook
+    img_res = client.post(
+        "/webhook/evolution",
+        json={
+            "event": "messages.upsert",
+            "data": {
+                "key": {"id": "msg_img_1", "fromMe": False, "remoteJid": "5512988881111@s.whatsapp.net"},
+                "pushName": "Mariana Silva",
+                "message": {"imageMessage": {"caption": "Segue a foto do meu cabelo", "mimetype": "image/jpeg"}},
+            },
+        },
+    )
+    assert img_res.status_code == 200
+    assert img_res.json()["status"] == "quote_photo_forwarded"
+    assert len(sent_images) == 1
+    assert sent_images[0][0] == "5512997720122"
+    assert sent_images[0][1] == b"fake-jpeg-bytes"
+    assert "Progressiva Sem Formol" in sent_images[0][3]
+    assert f"#{quote['id']}" in sent_images[0][3]
+    # Customer got acknowledgment
+    assert any(to == "5512988881111" and "Recebi sua foto" in txt for to, txt in sent_texts)
+
+    # 3. Owner replies with the quoted price
+    owner_res = client.post(
+        "/webhook/evolution",
+        json={
+            "event": "messages.upsert",
+            "data": {
+                "key": {"id": "msg_owner_1", "fromMe": False, "remoteJid": "5512997720122@s.whatsapp.net"},
+                "pushName": "Maíne",
+                "message": {"conversation": f"#{quote['id']} 165 cabelo volumoso"},
+            },
+        },
+    )
+    assert owner_res.status_code == 200
+    assert owner_res.json()["status"] == "owner_quote_replied"
+
+    updated_quote = test_db.get_quote_by_id(quote["id"])
+    assert updated_quote["status"] == "quoted"
+    assert updated_quote["quoted_price"] == 165.0
+    assert updated_quote["owner_notes"] == "cabelo volumoso"
+
+    # Customer received the approved quote price and owner received confirmation
+    assert any(to == "5512988881111" and "R$ 165,00" in txt for to, txt in sent_texts)
+    assert any(to == "5512997720122" and "repassado" in txt for to, txt in sent_texts)

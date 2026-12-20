@@ -42,6 +42,48 @@ class WhatsAppClient:
                 resp.raise_for_status()
             return resp.json()
 
+    async def send_image(
+        self,
+        to: str,
+        image_bytes: bytes,
+        mime_type: str = "image/jpeg",
+        caption: str = "",
+    ) -> dict[str, Any] | None:
+        if not self.settings.whatsapp_configured:
+            logger.info("[WHATSAPP IMAGEM SIMULADA -> %s] (%d bytes, %s) %s", to, len(image_bytes), mime_type, caption)
+            return None
+
+        clean_mime = (mime_type or "image/jpeg").split(";")[0].strip()
+        ext = clean_mime.split("/")[-1] if "/" in clean_mime else "jpg"
+        upload_url = f"{self.base_url}/{self.settings.whatsapp_phone_number_id}/media"
+        auth_headers = {"Authorization": f"Bearer {self.settings.whatsapp_access_token}"}
+
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            up_resp = await client.post(
+                upload_url,
+                headers=auth_headers,
+                data={"messaging_product": "whatsapp"},
+                files={"file": (f"cabelo.{ext}", image_bytes, clean_mime)},
+            )
+            if up_resp.status_code >= 400:
+                logger.error("Erro ao enviar mídia para Meta (%s): %s", up_resp.status_code, up_resp.text)
+                up_resp.raise_for_status()
+            media_id = up_resp.json()["id"]
+
+            msg_url = f"{self.base_url}/{self.settings.whatsapp_phone_number_id}/messages"
+            payload = {
+                "messaging_product": "whatsapp",
+                "recipient_type": "individual",
+                "to": to,
+                "type": "image",
+                "image": {"id": media_id, "caption": caption[:1024]},
+            }
+            resp = await client.post(msg_url, headers=self._headers, json=payload)
+            if resp.status_code >= 400:
+                logger.error("Erro ao enviar imagem WhatsApp (%s): %s", resp.status_code, resp.text)
+                resp.raise_for_status()
+            return resp.json()
+
     async def mark_as_read(self, message_id: str) -> None:
         if not self.settings.whatsapp_configured:
             return

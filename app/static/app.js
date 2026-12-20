@@ -16,6 +16,8 @@ const state = {
   calMode: 'week',
   calAnchorDate: new Date(),
   mergedEvents: [],
+  serviceTab: 'cabelo',
+  simAttachment: null,
 };
 
 const VIEW_META = {
@@ -864,6 +866,29 @@ async function openConversation(phone) {
   }
 }
 
+function normalizeServiceCategory(cat) {
+  const c = String(cat || '').trim().toLowerCase();
+  if (c === 'cabelo') return 'cabelo';
+  if (c === 'unha' || c === 'unhas') return 'unha';
+  return 'geral';
+}
+
+function updateServicePriceFieldUI() {
+  const priceType = $('service-price-type').value;
+  const maxWrap = $('service-price-max-wrap');
+  const label = $('service-price-label');
+  if (priceType === 'range') {
+    label.textContent = 'Valor mínimo (R$)';
+    maxWrap.classList.remove('hidden');
+  } else if (priceType === 'from') {
+    label.textContent = 'Valor inicial (R$)';
+    maxWrap.classList.add('hidden');
+  } else {
+    label.textContent = 'Valor (R$)';
+    maxWrap.classList.add('hidden');
+  }
+}
+
 function renderServicesView() {
   if (!state.overview) return;
   const { services, studio } = state.overview.catalog;
@@ -878,21 +903,77 @@ function renderServicesView() {
     remDesc.textContent = `O agendador envia um lembrete automático ${studio.reminder_hours_before} horas antes de cada horário confirmado.`;
   }
 
-  const listEl = $('services-catalog-list');
-  if (!services.length) {
-    listEl.innerHTML = '<div class="empty-state">Nenhum serviço cadastrado. Clique em "+ Novo serviço".</div>';
-  } else {
-    listEl.innerHTML = services
+  const hairServices = services.filter((s) => normalizeServiceCategory(s.category) === 'cabelo');
+  const nailServices = services.filter((s) => normalizeServiceCategory(s.category) === 'unha');
+  const otherServices = services.filter((s) => normalizeServiceCategory(s.category) === 'geral');
+
+  if (state.serviceTab === 'geral' && !otherServices.length) {
+    state.serviceTab = 'cabelo';
+  }
+
+  const tabsEl = $('service-category-tabs');
+  if (tabsEl) {
+    const tabs = [
+      { key: 'cabelo', label: `Cabelo (${hairServices.length})` },
+      { key: 'unha', label: `Unhas (${nailServices.length})` },
+    ];
+    if (otherServices.length) {
+      tabs.push({ key: 'geral', label: `Outros (${otherServices.length})` });
+    }
+    tabsEl.innerHTML = tabs
       .map(
-        (s) => `
-        <div class="service-tile">
-          <div class="item-title">${escapeHtml(s.name)}</div>
-          <div class="muted-sm">Duração: ${escapeHtml(s.duration_label)} (${s.duration_minutes} min)</div>
-          <div class="service-price">${escapeHtml(s.price_label)}</div>
-          <div class="service-tile-actions">
-            <button class="btn btn-outline btn-sm" data-edit-service="${escapeHtml(s.id)}">Editar</button>
-            <button class="btn btn-danger btn-sm" data-delete-service="${escapeHtml(s.id)}">Excluir</button>
-          </div>
+        (t) => `<button type="button" class="seg-btn ${state.serviceTab === t.key ? 'active' : ''}" data-service-tab="${t.key}">${escapeHtml(t.label)}</button>`
+      )
+      .join('');
+  }
+
+  const activeList =
+    state.serviceTab === 'unha' ? nailServices : state.serviceTab === 'geral' ? otherServices : hairServices;
+
+  const photoCount = activeList.filter((s) => s.requires_photo_quote).length;
+  const photoBadge = $('service-photo-count');
+  if (photoBadge) {
+    photoBadge.textContent = `${photoCount} com foto p/ orçamento`;
+    photoBadge.classList.toggle('hidden', photoCount === 0);
+  }
+
+  const listEl = $('services-catalog-list');
+  if (!activeList.length) {
+    listEl.innerHTML = '<div class="empty-state">Nenhum serviço nesta categoria. Clique em "+ Novo serviço".</div>';
+  } else {
+    const grouped = new Map();
+    for (const s of activeList) {
+      const sub = (s.subcategory || 'Geral').trim();
+      if (!grouped.has(sub)) grouped.set(sub, []);
+      grouped.get(sub).push(s);
+    }
+
+    listEl.innerHTML = [...grouped.entries()]
+      .map(
+        ([subName, items]) => `
+        <div class="editorial-group">
+          <div class="editorial-group-title">${escapeHtml(subName)}</div>
+          ${items
+            .map(
+              (s) => `
+              <div class="editorial-row">
+                <div class="editorial-row-info">
+                  <div class="editorial-row-name">
+                    <span>${escapeHtml(s.name)}</span>
+                    ${s.requires_photo_quote ? '<span class="pill pill-warn">Foto p/ orçamento</span>' : ''}
+                  </div>
+                  <div class="editorial-row-meta">Duração: ${escapeHtml(s.duration_label)} (${s.duration_minutes} min)</div>
+                </div>
+                <div class="editorial-row-right">
+                  <div class="editorial-price">${escapeHtml(s.price_label)}</div>
+                  <div class="editorial-actions">
+                    <button type="button" class="btn btn-outline btn-xs" data-edit-service="${escapeHtml(s.id)}">Editar</button>
+                    <button type="button" class="btn btn-danger btn-xs" data-delete-service="${escapeHtml(s.id)}">Excluir</button>
+                  </div>
+                </div>
+              </div>`
+            )
+            .join('')}
         </div>`
       )
       .join('');
@@ -901,6 +982,7 @@ function renderServicesView() {
   const rows = [
     ['Estúdio', studio.name],
     ['Profissional', studio.owner],
+    ['WhatsApp da Dona', studio.owner_whatsapp_number || 'Não configurado'],
     ['Endereço', studio.address],
     ['Instagram', studio.instagram],
     ['Estacionamento', studio.parking],
@@ -928,10 +1010,15 @@ function openServiceModal(service = null) {
   $('service-modal-title').textContent = service ? 'Editar serviço' : 'Novo serviço';
   $('service-error').classList.add('hidden');
   $('service-name').value = service ? service.name : '';
-  $('service-category').value = service ? service.category : 'cabelo';
+  $('service-category').value = service ? normalizeServiceCategory(service.category) : state.serviceTab;
+  $('service-subcategory').value = service ? service.subcategory || 'Geral' : 'Simples';
   $('service-duration').value = service ? service.duration_minutes : 60;
+  $('service-price-type').value = service ? service.price_type || 'fixed' : 'fixed';
   $('service-price').value = service ? service.price_brl : 50;
+  $('service-price-max').value = service && service.price_max_brl != null ? service.price_max_brl : '';
+  $('service-requires-photo').checked = Boolean(service && service.requires_photo_quote);
   $('service-aliases').value = service && service.aliases ? service.aliases.join(', ') : '';
+  updateServicePriceFieldUI();
   openModal('service-modal');
 }
 
@@ -1150,6 +1237,13 @@ function wireEvents() {
       }
     }
 
+    const serviceTabBtn = e.target.closest('[data-service-tab]');
+    if (serviceTabBtn) {
+      state.serviceTab = serviceTabBtn.dataset.serviceTab;
+      renderServicesView();
+      return;
+    }
+
     const editServiceBtn = e.target.closest('[data-edit-service]');
     if (editServiceBtn) {
       const svc = (state.overview?.catalog?.services || []).find((s) => s.id === editServiceBtn.dataset.editService);
@@ -1306,32 +1400,81 @@ function wireEvents() {
     if (contact) openBookModal({ name: contact.name, phone: contact.phone });
   });
 
+  function clearSimAttachment() {
+    state.simAttachment = null;
+    $('sim-photo-input').value = '';
+    $('sim-attachment-preview').classList.add('hidden');
+    $('sim-attachment-img').removeAttribute('src');
+  }
+
+  $('sim-attach-btn').addEventListener('click', () => $('sim-photo-input').click());
+  $('sim-attachment-clear').addEventListener('click', clearSimAttachment);
+
+  $('sim-photo-input').addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      toast('Selecione um arquivo de imagem.', true);
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      state.simAttachment = {
+        dataUrl: String(reader.result || ''),
+        mime: file.type || 'image/jpeg',
+        name: file.name || 'foto.jpg',
+      };
+      $('sim-attachment-img').src = state.simAttachment.dataUrl;
+      $('sim-attachment-name').textContent = state.simAttachment.name;
+      $('sim-attachment-preview').classList.remove('hidden');
+    };
+    reader.readAsDataURL(file);
+  });
+
   $('sim-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const input = $('sim-input');
     const message = input.value.trim();
+    const attachment = state.simAttachment;
     const phone = $('sim-phone').value.trim() || '5511999990000';
-    if (!message) return;
+    if (!message && !attachment) {
+      toast('Digite uma mensagem ou anexe uma foto.', true);
+      return;
+    }
 
     const feed = $('sim-feed');
-    feed.insertAdjacentHTML('beforeend', `<div class="bubble bubble-user"><div>${escapeHtml(message)}</div></div>`);
+    const imgHtml = attachment ? `<img class="bubble-photo" src="${attachment.dataUrl}" alt="Foto enviada" />` : '';
+    const txtHtml = message ? `<div>${escapeHtml(message)}</div>` : '';
+    feed.insertAdjacentHTML('beforeend', `<div class="bubble bubble-user">${imgHtml}${txtHtml}</div>`);
     input.value = '';
+    clearSimAttachment();
     feed.scrollTop = feed.scrollHeight;
 
     try {
+      const payload = { phone, message, history: state.simHistory };
+      if (attachment) {
+        payload.image_base64 = attachment.dataUrl;
+        payload.image_mime = attachment.mime;
+      }
       const res = await api('/admin/simulate', {
         method: 'POST',
-        body: JSON.stringify({ phone, message, history: state.simHistory }),
+        body: JSON.stringify(payload),
       });
       const reply = res.reply || (res.handoff_triggered ? '[Transbordo humano acionado]' : 'Sem resposta da IA.');
-      state.simHistory.push({ role: 'user', content: message });
+      const histUser = attachment ? `[Foto enviada]${message ? `: ${message}` : ''}` : message;
+      state.simHistory.push({ role: 'user', content: histUser });
       state.simHistory.push({ role: 'model', content: reply });
-      feed.insertAdjacentHTML('beforeend', `<div class="bubble bubble-bot"><div>${escapeHtml(reply)}</div></div>`);
+      const noteHtml = res.owner_forward_preview
+        ? `<div class="bubble-sim-note">📸 ${escapeHtml(res.owner_forward_preview)}</div>`
+        : '';
+      feed.insertAdjacentHTML('beforeend', `<div class="bubble bubble-bot"><div>${escapeHtml(reply)}</div>${noteHtml}</div>`);
       feed.scrollTop = feed.scrollHeight;
     } catch (err) {
       toast(err.message, true);
     }
   });
+
+  $('service-price-type').addEventListener('change', updateServicePriceFieldUI);
 
   $('service-form').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -1339,11 +1482,17 @@ function wireEvents() {
       .value.split(',')
       .map((s) => s.trim())
       .filter(Boolean);
+    const priceType = $('service-price-type').value;
+    const priceMaxRaw = $('service-price-max').value;
     const payload = {
       name: $('service-name').value.trim(),
       category: $('service-category').value.trim() || 'geral',
+      subcategory: $('service-subcategory').value.trim() || 'Geral',
       duration_minutes: Number($('service-duration').value),
       price_brl: Number($('service-price').value),
+      price_type: priceType,
+      price_max_brl: priceType === 'range' && priceMaxRaw !== '' ? Number(priceMaxRaw) : null,
+      requires_photo_quote: $('service-requires-photo').checked,
       aliases,
     };
     try {
@@ -1356,6 +1505,7 @@ function wireEvents() {
         }
       );
       state.overview.catalog = res.catalog;
+      state.serviceTab = normalizeServiceCategory(payload.category);
       populateCatalogControls();
       renderServicesView();
       closeModal('service-modal');
