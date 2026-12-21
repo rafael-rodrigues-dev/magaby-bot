@@ -34,6 +34,29 @@ body {
   color: var(--text);
   font-size: 14px;
   line-height: 1.45;
+  -webkit-text-size-adjust: 100%;
+  overflow-x: clip;
+}
+
+body {
+  -webkit-tap-highlight-color: rgba(183, 110, 93, 0.14);
+}
+
+body.scroll-locked {
+  overflow: hidden;
+}
+
+button,
+a,
+input,
+select,
+textarea,
+.cal-day-head,
+.cal-hour-slot,
+.cal-month-cell,
+.kanban-card,
+.next-appt-toast {
+  touch-action: manipulation;
 }
 
 h1,
@@ -59,9 +82,10 @@ h3,
 /* Auth */
 .auth-screen {
   min-height: 100vh;
+  min-height: 100dvh;
   display: grid;
   place-items: center;
-  padding: 24px;
+  padding: calc(24px + env(safe-area-inset-top)) 24px calc(24px + env(safe-area-inset-bottom));
   background: radial-gradient(circle at top left, #f3e4dd 0%, var(--bg) 52%, #f1e6e1 100%);
 }
 
@@ -110,6 +134,7 @@ h3,
   background: var(--surface-soft);
   padding: 2px 6px;
   border-radius: 6px;
+  white-space: nowrap;
 }
 
 /* Brand mark */
@@ -130,6 +155,7 @@ h3,
 /* Shell */
 .app-shell {
   min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
 }
 
@@ -143,7 +169,10 @@ h3,
   position: sticky;
   top: 0;
   height: 100vh;
+  height: 100dvh;
   z-index: 30;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 .sidebar-brand {
@@ -152,6 +181,16 @@ h3,
   gap: 12px;
   padding: 4px 8px 20px;
   border-bottom: 1px solid var(--border);
+}
+
+.sidebar-brand-text {
+  min-width: 0;
+  flex: 1;
+}
+
+.sidebar-close-btn {
+  margin-left: auto;
+  flex-shrink: 0;
 }
 
 .brand-name {
@@ -248,7 +287,8 @@ h3,
 
 .topbar {
   background: rgba(250, 246, 242, 0.92);
-  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--border);
   padding: 16px 28px;
   display: flex;
@@ -264,6 +304,15 @@ h3,
   display: flex;
   align-items: center;
   gap: 12px;
+  min-width: 0;
+}
+
+.topbar-titles {
+  min-width: 0;
+}
+
+.btn-label-mobile {
+  display: none;
 }
 
 .page-title {
@@ -480,6 +529,8 @@ input[type='password'],
 input[type='search'],
 input[type='date'],
 input[type='time'],
+input[type='number'],
+input[type='tel'],
 select,
 textarea {
   font: inherit;
@@ -490,6 +541,7 @@ textarea {
   padding: 9px 12px;
   outline: none;
   transition: border-color 0.15s;
+  max-width: 100%;
 }
 
 input:focus,
@@ -579,6 +631,10 @@ textarea:focus {
   background: #fffdfb;
 }
 
+.item-row > div:first-child {
+  min-width: 0;
+}
+
 .item-title {
   font-weight: 600;
   color: var(--plum);
@@ -588,6 +644,7 @@ textarea:focus {
   font-size: 12.5px;
   color: var(--text-muted);
   margin-top: 2px;
+  overflow-wrap: anywhere;
 }
 
 .item-actions {
@@ -639,11 +696,216 @@ textarea:focus {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
+}
+
+.integration-tile-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.integration-tile .muted-sm {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .integration-name {
   font-weight: 600;
   font-size: 13.5px;
+  min-width: 0;
+}
+
+.integration-edit-btn {
+  flex-shrink: 0;
+  padding: 3px 8px;
+  font-size: 11.5px;
+}
+
+/* Banner e Modal: Atalho na Tela Inicial (iPhone / App) */
+.install-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  background: linear-gradient(135deg, #fffdfb 0%, #f8ede8 100%);
+  border-color: #e6cec4;
+}
+
+.install-banner-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.install-banner-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 11px;
+  box-shadow: 0 4px 12px rgba(74, 37, 46, 0.16);
+  flex-shrink: 0;
+}
+
+.install-banner-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.install-banner-text strong {
+  color: var(--plum);
+  font-size: 14px;
+}
+
+.install-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.install-banner-close {
+  width: 34px;
+  height: 34px;
+  font-size: 13px;
+}
+
+.sa-copy-box {
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sa-copy-label {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+
+.sa-copy-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sa-copy-code {
+  font-size: 11.5px;
+  color: var(--plum);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 5px 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+
+.install-preview-stage {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #f7efe9 0%, #f2e2dc 100%);
+  border: 1px solid var(--border);
+}
+
+.ios-icon-mockup {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.ios-icon-mockup img {
+  width: 60px;
+  height: 60px;
+  border-radius: 14px;
+  box-shadow: 0 8px 18px rgba(74, 37, 46, 0.22);
+}
+
+.ios-icon-mockup span {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--plum);
+  letter-spacing: -0.01em;
+}
+
+.install-preview-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.install-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.install-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: #fffdfb;
+}
+
+.install-step-num {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--plum);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.install-step-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.install-step-body strong {
+  font-size: 13.5px;
+  color: var(--plum);
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.ios-inline-svg {
+  width: 16px;
+  height: 16px;
+  color: var(--brand-dark);
+  vertical-align: middle;
+  flex-shrink: 0;
 }
 
 /* Toolbar */
@@ -851,10 +1113,22 @@ textarea:focus {
   gap: 12px;
 }
 
+.thread-header-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.thread-identity {
+  min-width: 0;
+}
+
 .thread-actions {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-shrink: 0;
 }
 
 .chat-feed {
@@ -881,6 +1155,7 @@ textarea:focus {
   border-radius: 14px;
   font-size: 13.5px;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
   box-shadow: 0 1px 1px rgba(0, 0, 0, 0.04);
 }
 
@@ -1170,6 +1445,7 @@ textarea:focus {
 .info-val {
   font-weight: 600;
   text-align: right;
+  overflow-wrap: anywhere;
 }
 
 /* Notice */
@@ -1250,6 +1526,7 @@ textarea:focus {
 .dot-botox { background: #8c72c7; }
 .dot-escova { background: #5a9e7f; }
 .dot-google { background: #4c8ec9; }
+.dot-other { background: var(--brand); }
 
 .next-appt-toast {
   display: inline-flex;
@@ -1297,8 +1574,13 @@ textarea:focus {
   margin: 12px 18px 0;
 }
 
+.cal-mobile-week-strip {
+  display: none;
+}
+
 .calendar-stage {
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
   background: var(--surface);
 }
 
@@ -1308,6 +1590,11 @@ textarea:focus {
 
 .cal-grid-wrap.cal-mode-day {
   min-width: 0;
+}
+
+.cal-header-row,
+.cal-body-grid {
+  grid-template-columns: var(--cal-axis-w, 62px) repeat(var(--cal-days, 6), minmax(0, 1fr));
 }
 
 .cal-header-row {
@@ -1598,6 +1885,10 @@ textarea:focus {
   padding-left: 4px;
 }
 
+.cal-month-dots {
+  display: none;
+}
+
 .detail-grid {
   display: flex;
   flex-direction: column;
@@ -1647,7 +1938,9 @@ textarea:focus {
   width: 100%;
   max-width: 580px;
   max-height: 92vh;
+  max-height: 92dvh;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   background: var(--surface);
   border-radius: 18px;
   padding: 22px;
@@ -1752,11 +2045,28 @@ textarea:focus {
   display: none;
 }
 
+.mobile-tabbar {
+  display: none;
+}
+
 .sidebar-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(44, 30, 33, 0.35);
+  background: rgba(44, 30, 33, 0.38);
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
   z-index: 25;
+}
+
+@keyframes sheetUp {
+  from {
+    transform: translateY(24px);
+    opacity: 0.92;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
 }
 
 /* Responsive */
@@ -1773,37 +2083,985 @@ textarea:focus {
 }
 
 @media (max-width: 780px) {
+  :root {
+    --cal-axis-w: 48px;
+  }
+
   .mobile-only {
     display: inline-grid;
     place-items: center;
   }
 
+  .btn-label-desktop {
+    display: none;
+  }
+
+  .btn-label-mobile {
+    display: inline;
+  }
+
+  /* Evita auto-zoom do iOS Safari ao focar campos (<16px dá zoom) */
+  input[type='text'],
+  input[type='password'],
+  input[type='search'],
+  input[type='date'],
+  input[type='time'],
+  input[type='number'],
+  input[type='tel'],
+  select,
+  textarea,
+  .select-sm {
+    font-size: 16px;
+    min-height: 44px;
+    padding: 10px 12px;
+  }
+
+  .icon-btn {
+    width: 40px;
+    height: 40px;
+    display: inline-grid;
+    place-items: center;
+    flex-shrink: 0;
+  }
+
+  /* Auth screen iPhone */
+  .auth-card {
+    padding: 28px 22px;
+    border-radius: 22px;
+  }
+
+  .auth-card .btn-primary {
+    min-height: 48px;
+    font-size: 15px;
+  }
+
+  /* Drawer lateral (safe areas do iPhone 16) */
   .sidebar {
     position: fixed;
     left: 0;
     top: 0;
-    transform: translateX(-100%);
-    transition: transform 0.2s ease;
+    width: min(82vw, 300px);
+    padding: calc(18px + env(safe-area-inset-top)) 14px calc(18px + env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+    transform: translateX(-104%);
+    transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+    box-shadow: 0 20px 44px rgba(44, 30, 33, 0.18);
   }
 
   .sidebar.open {
     transform: translateX(0);
   }
 
+  .nav-item {
+    min-height: 46px;
+    padding: 11px 13px;
+    font-size: 15px;
+  }
+
+  /* Topbar compacta respeitando Dynamic Island */
   .topbar {
-    padding: 14px 16px;
+    padding: calc(10px + env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 10px max(14px, env(safe-area-inset-left));
+    flex-wrap: nowrap;
+    gap: 10px;
+  }
+
+  .topbar-left {
+    gap: 10px;
+    flex: 1;
+  }
+
+  .page-title {
+    font-size: 19px;
+    line-height: 1.15;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .page-subtitle {
+    display: none;
+  }
+
+  .topbar-actions {
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  #refresh-btn {
+    width: 40px;
+    min-width: 40px;
+    height: 40px;
+    padding: 0;
+    font-size: 17px;
+  }
+
+  #quick-book-btn {
+    min-height: 40px;
+    padding: 8px 13px;
+    font-size: 13.5px;
+    white-space: nowrap;
+  }
+
+  /* Área de conteúdo + espaço para barra inferior do iPhone */
+  .content {
+    padding: 14px max(14px, env(safe-area-inset-right)) calc(88px + env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+  }
+
+  .view {
+    gap: 14px;
+  }
+
+  .card {
+    padding: 15px;
+    border-radius: 16px;
+  }
+
+  .card-header {
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+
+  .card-header h2 {
+    font-size: 17px;
+  }
+
+  /* Visão Geral: 2x2 KPIs no iPhone 16 */
+  .kpi-grid,
+  .integration-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .kpi-card {
+    padding: 13px 14px;
+    border-radius: 15px;
+  }
+
+  .kpi-label {
+    font-size: 10.5px;
+    letter-spacing: 0.03em;
+  }
+
+  .kpi-value {
+    font-size: clamp(20px, 5.4vw, 25px);
+    margin: 4px 0 2px;
+    line-height: 1.15;
+  }
+
+  .kpi-meta {
+    font-size: 11.5px;
+    line-height: 1.3;
+  }
+
+  .funnel-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 5px 10px;
+  }
+
+  .funnel-track {
+    grid-column: 1 / -1;
+    order: 3;
+    height: 8px;
+  }
+
+  .item-row {
+    padding: 12px;
+    gap: 10px;
+  }
+
+  .integration-tile-head {
+    gap: 6px;
+  }
+
+  .integration-name {
+    font-size: 13px;
+  }
+
+  .integration-edit-btn {
+    padding: 4px 8px;
+    min-height: 28px;
+    font-size: 11.5px;
+  }
+
+  .install-banner {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+
+  .install-banner-actions {
+    width: 100%;
+  }
+
+  #overview-install-btn {
+    flex: 1;
+    min-height: 42px;
+  }
+
+  .install-banner-close {
+    width: 42px;
+    height: 42px;
+  }
+
+  /* Barra inferior estilo iOS Tab Bar */
+  .mobile-tabbar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 24;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    background: rgba(255, 253, 251, 0.92);
+    -webkit-backdrop-filter: blur(18px);
+    backdrop-filter: blur(18px);
+    border-top: 1px solid var(--border);
+    padding: 6px max(6px, env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left));
+    box-shadow: 0 -4px 18px rgba(74, 37, 46, 0.06);
+  }
+
+  .mobile-tab {
+    position: relative;
+    border: 0;
+    background: transparent;
+    color: var(--text-muted);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    min-height: 48px;
+    padding: 4px 2px;
+    border-radius: 12px;
+    font: inherit;
+    cursor: pointer;
+    transition: color 0.15s, background 0.15s;
+  }
+
+  .mobile-tab-icon {
+    font-size: 17px;
+    line-height: 1.1;
+  }
+
+  .mobile-tab-label {
+    font-size: 10.5px;
+    font-weight: 600;
+    line-height: 1.1;
+    white-space: nowrap;
+  }
+
+  .mobile-tab.active {
+    color: var(--plum);
+    background: var(--brand-soft);
+  }
+
+  .mobile-tab.active .mobile-tab-icon {
+    color: var(--brand-dark);
+  }
+
+  .mobile-tab-badge {
+    position: absolute;
+    top: 3px;
+    right: calc(50% - 21px);
+    min-width: 17px;
+    height: 17px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: var(--err-text);
+    color: #fff;
+    font-size: 10px;
+    font-weight: 700;
+    display: inline-grid;
+    place-items: center;
+    border: 2px solid #fffdfb;
+  }
+
+  /* Agenda otimizada para iPhone */
+  .calendar-toolbar {
+    padding: 12px 14px;
+    gap: 10px;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .calendar-nav-group {
+    width: 100%;
+    justify-content: space-between;
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+
+  .cal-period-title {
+    font-size: 17px;
+    min-width: 0;
+    margin: 0 2px;
+    flex: 1;
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  #cal-today-btn {
+    min-height: 38px;
+    padding: 6px 11px;
+    flex-shrink: 0;
+  }
+
+  .calendar-toolbar .toolbar-group {
+    width: 100%;
+    gap: 8px;
+  }
+
+  .calendar-toolbar .segmented {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .calendar-toolbar .seg-btn {
+    min-height: 36px;
+    padding: 6px 8px;
+    text-align: center;
+  }
+
+  #agenda-new-btn {
+    flex: 1;
+    min-height: 40px;
+    white-space: nowrap;
+  }
+
+  .calendar-subbar {
+    padding: 10px 14px;
+    gap: 10px;
+  }
+
+  .calendar-legend {
+    width: 100%;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+  }
+
+  .legend-item {
+    white-space: nowrap;
+  }
+
+  .next-appt-toast {
+    width: 100%;
+  }
+
+  .cal-notice {
+    margin: 10px 14px 0;
+  }
+
+  /* Seletor semanal rápido (estilo Apple Calendar) na visão Dia */
+  .cal-mobile-week-strip {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 4px;
+    padding: 10px 10px 8px;
+    border-bottom: 1px solid var(--border);
+    background: #fffdfb;
+  }
+
+  .cal-strip-day {
+    border: 1px solid transparent;
+    background: transparent;
+    border-radius: 12px;
+    padding: 6px 2px 5px;
+    min-height: 54px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    cursor: pointer;
+    font: inherit;
+    color: var(--text);
+    transition: background 0.15s, border-color 0.15s, color 0.15s;
+  }
+
+  .cal-strip-dow {
+    font-size: 10px;
+    text-transform: uppercase;
+    font-weight: 600;
+    color: var(--text-muted);
+  }
+
+  .cal-strip-num {
+    font-family: 'Playfair Display', serif;
+    font-size: 15.5px;
+    font-weight: 700;
+    line-height: 1.1;
+  }
+
+  .cal-strip-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: transparent;
+  }
+
+  .cal-strip-day.has-events .cal-strip-dot {
+    background: var(--brand);
+  }
+
+  .cal-strip-day.is-today {
+    border-color: #e4c7bc;
+    background: #fdf6f3;
+  }
+
+  .cal-strip-day.is-selected {
+    background: var(--plum);
+    border-color: var(--plum);
+    color: #fff;
+  }
+
+  .cal-strip-day.is-selected .cal-strip-dow {
+    color: rgba(255, 255, 255, 0.78);
+  }
+
+  .cal-strip-day.is-selected.has-events .cal-strip-dot {
+    background: #f4c6b7;
+  }
+
+  /* Eixo de horas fixo ao rolar Semana horizontalmente */
+  .cal-grid-wrap {
+    min-width: 640px;
+  }
+
+  .cal-grid-wrap.cal-mode-day {
+    min-width: 0;
+  }
+
+  .cal-grid-wrap.cal-mode-day .cal-header-row {
+    display: none;
+  }
+
+  .cal-time-spacer,
+  .cal-time-axis {
+    position: sticky;
+    left: 0;
+    z-index: 7;
+    background: #fffdfb;
+  }
+
+  .cal-hour-label {
+    padding: 2px 6px 0 0;
+    font-size: 10.5px;
+  }
+
+  .cal-event {
+    padding: 6px 9px;
+  }
+
+  /* Visão Mês compacta sem rolagem horizontal (pontos coloridos estilo iOS) */
+  .cal-month-grid {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .cal-month-dow {
+    padding: 7px 2px;
+    font-size: 10px;
+    letter-spacing: 0.02em;
+  }
+
+  .cal-month-cell {
+    min-height: 62px;
+    padding: 5px 2px;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .cal-month-chip,
+  .cal-month-more {
+    display: none;
+  }
+
+  .cal-month-dots {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    gap: 3px;
+    max-width: 42px;
+  }
+
+  .cal-month-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+
+  .cal-month-dot-extra {
+    font-size: 9.5px;
+    font-weight: 700;
+    color: var(--text-muted);
+    line-height: 1;
+  }
+
+  /* CRM & Google Sheets: Toolbar + Tabela em Cards no Mobile */
+  .toolbar {
+    padding: 13px 14px;
+    gap: 10px;
+  }
+
+  .toolbar-group {
+    width: 100%;
+    gap: 8px;
+  }
+
+  .input-search,
+  #crm-stage-filter {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .toolbar .segmented {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .toolbar .seg-btn {
+    min-height: 38px;
+    text-align: center;
+  }
+
+  #open-sheets-link,
+  #sync-sheets-btn {
+    flex: 1;
+    min-height: 40px;
+    text-align: center;
+  }
+
+  #crm-table-wrap.table-card {
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    overflow: visible;
+  }
+
+  .responsive-cards-table,
+  .responsive-cards-table tbody,
+  .responsive-cards-table tr,
+  .responsive-cards-table td {
+    display: block;
+    width: 100%;
+  }
+
+  .responsive-cards-table thead {
+    display: none;
+  }
+
+  .responsive-cards-table tr {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 15px;
+    padding: 13px 14px;
+    margin-bottom: 10px;
+    box-shadow: var(--shadow-sm);
+  }
+
+  .responsive-cards-table tr:last-child {
+    margin-bottom: 0;
+  }
+
+  .responsive-cards-table tr.empty-row {
+    padding: 0;
+  }
+
+  .responsive-cards-table tr.empty-row td {
+    display: block;
+    border: 0;
+    padding: 36px 18px;
+    text-align: center;
+  }
+
+  #sheets-preview-card .responsive-cards-table tr {
+    background: #fffdfb;
+  }
+
+  .responsive-cards-table td {
+    padding: 6px 0;
+    border-bottom: 1px solid #f4ece6;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    text-align: right;
+    overflow-wrap: anywhere;
+  }
+
+  .responsive-cards-table td:last-child {
+    border-bottom: 0;
+  }
+
+  .responsive-cards-table td[data-label]::before {
+    content: attr(data-label);
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--text-muted);
+    text-align: left;
+    flex-shrink: 0;
+  }
+
+  .crm-cards-table td.crm-cell-name {
+    font-size: 15.5px;
+    color: var(--plum);
+    padding: 0 0 9px;
+    margin-bottom: 2px;
+    border-bottom: 1px solid var(--border);
+    justify-content: flex-start;
+    text-align: left;
+  }
+
+  .crm-cards-table td.crm-cell-name::before {
+    display: none;
+  }
+
+  .crm-cards-table td.crm-cell-actions {
+    padding: 10px 0 0;
+    border-bottom: 0;
+    gap: 8px;
+  }
+
+  .crm-cards-table td.crm-cell-actions .btn {
+    flex: 1;
+    min-height: 42px;
+  }
+
+  /* Kanban com rolagem lateral suave + snap no iPhone */
+  .kanban-board {
+    display: flex;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    -webkit-overflow-scrolling: touch;
+    gap: 12px;
+    padding-bottom: 6px;
+  }
+
+  .kanban-col {
+    flex: 0 0 82vw;
+    max-width: 315px;
+    scroll-snap-align: start;
+  }
+
+  .kanban-card {
+    padding: 12px;
+    min-height: 54px;
+  }
+
+  /* Inbox Master-Detail (estilo WhatsApp / Mensagens do iOS) */
+  .inbox-layout {
+    min-height: 0;
+    gap: 0;
+  }
+
+  .inbox-layout:not(.is-thread-open) .inbox-thread {
+    display: none;
+  }
+
+  .inbox-layout.is-thread-open .inbox-sidebar {
+    display: none;
+  }
+
+  .inbox-sidebar {
+    min-height: calc(100dvh - 175px);
+  }
+
+  .contact-list {
+    max-height: none;
+    flex: 1;
+  }
+
+  .contact-item {
+    padding: 14px 15px;
+    min-height: 62px;
+  }
+
+  .inbox-thread {
+    height: calc(100dvh - 168px);
+    min-height: 420px;
+  }
+
+  .thread-container {
+    min-height: 0;
+  }
+
+  .thread-header {
+    padding: 12px 14px;
+    flex-wrap: wrap;
+    gap: 10px;
+    flex-shrink: 0;
+  }
+
+  .thread-header-left {
+    width: 100%;
+  }
+
+  #thread-name {
+    font-size: 17px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .inbox-back-btn {
+    font-size: 22px;
+    line-height: 1;
+  }
+
+  .thread-actions {
+    width: 100%;
+    justify-content: space-between;
+    padding-top: 8px;
+    border-top: 1px solid #f2e9e3;
+  }
+
+  #thread-toggle-ai-btn {
+    min-height: 38px;
+  }
+
+  .chat-feed {
+    padding: 14px 12px;
+    max-height: 54dvh;
+  }
+
+  .inbox-thread .chat-feed {
+    flex: 1;
+    min-height: 0;
+    max-height: none;
+  }
+
+  .bubble {
+    max-width: 86%;
+    font-size: 14px;
+  }
+
+  .thread-footer {
+    padding: 10px 12px;
+    gap: 8px;
     flex-wrap: wrap;
   }
 
-  .content {
-    padding: 16px;
+  .thread-footer .btn {
+    flex: 1;
+    min-height: 42px;
+    text-align: center;
   }
 
-  .kpi-grid,
-  .integration-grid,
+  /* Simulador IA */
+  .simulator-card .card-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .simulator-card .inline-field {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 5px;
+    width: 100%;
+  }
+
+  .sim-feed {
+    min-height: 270px;
+    max-height: 48dvh;
+  }
+
+  .sim-form {
+    gap: 8px;
+  }
+
+  .sim-attach-btn {
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    padding: 0;
+    flex-shrink: 0;
+    font-size: 18px;
+  }
+
+  .sim-form input[type='text'] {
+    min-width: 0;
+  }
+
+  .sim-form button[type='submit'] {
+    min-height: 44px;
+    padding: 0 14px;
+    flex-shrink: 0;
+  }
+
+  .bubble-photo {
+    max-width: 100%;
+    max-height: 200px;
+  }
+
+  /* Serviços & Ajustes */
+  .services-card-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  #new-service-btn {
+    width: 100%;
+    min-height: 44px;
+  }
+
+  #service-category-tabs {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+  }
+
+  #service-category-tabs .seg-btn {
+    min-height: 38px;
+    text-align: center;
+  }
+
+  .editorial-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 13px 2px;
+  }
+
+  .editorial-row-right {
+    justify-content: space-between;
+    width: 100%;
+  }
+
+  .editorial-price {
+    text-align: left;
+    font-size: 16px;
+  }
+
+  .editorial-actions .btn-xs {
+    min-height: 38px;
+    padding: 7px 12px;
+    font-size: 13px;
+  }
+
+  .info-row,
+  .detail-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+
+  .info-val {
+    text-align: left;
+  }
+
+  /* Modais estilo iOS Bottom Sheet */
+  .modal {
+    align-items: flex-end;
+    padding: 0;
+  }
+
+  .modal-card,
+  .modal-sm {
+    max-width: 100%;
+    max-height: 92dvh;
+    border-radius: 22px 22px 0 0;
+    padding: 0 18px calc(20px + env(safe-area-inset-bottom));
+    animation: sheetUp 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .modal-header {
+    position: sticky;
+    top: 0;
+    background: var(--surface);
+    z-index: 4;
+    padding: 22px 18px 12px;
+    margin: 0 -18px 14px;
+    border-bottom: 1px solid #f2e9e3;
+  }
+
+  .modal-header::before {
+    content: '';
+    position: absolute;
+    top: 8px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 38px;
+    height: 4px;
+    border-radius: 999px;
+    background: #daccc3;
+  }
+
+  .modal-footer {
+    gap: 10px;
+    padding-top: 10px;
+  }
+
+  .modal-footer .btn {
+    flex: 1;
+    min-height: 46px;
+  }
+
+  .detail-actions {
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .detail-actions .btn {
+    width: 100%;
+    min-height: 44px;
+  }
+
   .service-grid,
   .form-row,
   .services-picker {
+    grid-template-columns: 1fr;
+  }
+
+  .service-check {
+    padding: 12px;
+    gap: 10px;
+  }
+
+  .service-check input[type='checkbox'],
+  .checkbox-field input[type='checkbox'] {
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
+    accent-color: var(--brand);
+  }
+
+  .slot-btn {
+    min-height: 42px;
+    padding: 8px 13px;
+    font-size: 14px;
+  }
+
+  .weekday-picker label {
+    min-height: 40px;
+    padding: 8px 12px;
+    font-size: 13.5px;
+  }
+
+  /* Toasts acima da barra inferior do iPhone */
+  .toast-root {
+    left: 14px;
+    right: 14px;
+    bottom: calc(76px + env(safe-area-inset-bottom));
+  }
+
+  .toast {
+    text-align: center;
+    border-radius: 12px;
+    padding: 12px 16px;
+  }
+}
+
+@media (max-width: 360px) {
+  .kpi-grid,
+  .integration-grid {
     grid-template-columns: 1fr;
   }
 }

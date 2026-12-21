@@ -62,6 +62,11 @@ class GoogleCalendarService:
         self._service: Any | None = None
         self._mock_events: dict[str, dict[str, Any]] = {}
 
+    def set_calendar_id(self, calendar_id: str) -> None:
+        clean = calendar_id.strip()
+        self.calendar_id = clean
+        self.settings.google_calendar_id = clean
+
     def _get_service(self):
         if self._service is None:
             creds = load_service_account_credentials(self.settings.google_service_account_file)

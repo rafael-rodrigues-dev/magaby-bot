@@ -28,6 +28,7 @@ from app.config import get_settings
 from app.database import Database
 from app.services.agent import StudioAgent
 from app.services.evolution import EvolutionClient
+from app.services.google_auth import get_service_account_email
 from app.services.google_calendar import GoogleCalendarService
 from app.services.google_sheets import GoogleSheetsService
 from app.services.scheduler import create_scheduler, send_due_reminders
@@ -43,6 +44,9 @@ logger = logging.getLogger(__name__)
 db = Database(settings.database_path)
 sync_catalog_from_db(db)
 settings.reminder_hours_before = int(STUDIO_INFO["reminder_hours_before"])
+_saved_google_calendar_id = str(db.get_studio_settings().get("google_calendar_id") or "").strip()
+if _saved_google_calendar_id:
+    settings.google_calendar_id = _saved_google_calendar_id
 calendar_service = GoogleCalendarService(settings)
 sheets_service = GoogleSheetsService(settings)
 meta_whatsapp_client = WhatsAppClient(settings)
@@ -147,6 +151,10 @@ class UpdateStudioRequest(BaseModel):
     buffer_minutes: int | None = Field(default=None, ge=0, le=240)
     reminder_hours_before: int | None = Field(default=None, ge=1, le=72)
     requires_deposit: bool | None = None
+
+
+class UpdateGoogleCalendarRequest(BaseModel):
+    calendar_id: str = Field(min_length=1, max_length=255)
 
 
 def _slugify_service_id(name: str) -> str:
@@ -435,6 +443,23 @@ async def serve_dashboard():
     if not index_file.exists():
         raise HTTPException(status_code=404, detail="Painel web não encontrado.")
     return FileResponse(str(index_file))
+
+
+@app.get("/apple-touch-icon.png", include_in_schema=False)
+@app.get("/apple-touch-icon-precomposed.png", include_in_schema=False)
+async def serve_apple_touch_icon():
+    icon_file = STATIC_DIR / "apple-touch-icon.png"
+    if not icon_file.exists():
+        raise HTTPException(status_code=404, detail="Ícone não encontrado.")
+    return FileResponse(str(icon_file), media_type="image/png")
+
+
+@app.get("/manifest.webmanifest", include_in_schema=False)
+async def serve_manifest():
+    manifest_file = STATIC_DIR / "manifest.webmanifest"
+    if not manifest_file.exists():
+        raise HTTPException(status_code=404, detail="Manifesto não encontrado.")
+    return FileResponse(str(manifest_file), media_type="application/manifest+json")
 
 
 @app.get("/health")
@@ -736,7 +761,8 @@ async def admin_overview() -> dict[str, Any]:
             "whatsapp_provider": settings.whatsapp_provider,
             "whatsapp_configured": settings.whatsapp_configured,
             "google_calendar_mode": "mock" if calendar_service.mock else "live",
-            "google_calendar_id": settings.google_calendar_id,
+            "google_calendar_id": calendar_service.calendar_id,
+            "google_service_account_email": get_service_account_email(settings.google_service_account_file),
             "google_sheets_mode": "mock" if sheets_service.mock else "live",
             "google_sheets_tab": settings.google_sheets_tab_name,
             "google_sheets_url": sheets_service.spreadsheet_url,
@@ -888,6 +914,35 @@ async def update_studio_settings(body: UpdateStudioRequest) -> dict[str, Any]:
     db.save_studio_settings(persisted)
     settings.reminder_hours_before = int(STUDIO_INFO["reminder_hours_before"])
     return {"status": "updated", "catalog": _catalog_payload()}
+
+
+@app.patch("/admin/integrations/google-calendar", dependencies=[Depends(require_admin_key)])
+async def update_google_calendar_integration(body: UpdateGoogleCalendarRequest) -> dict[str, Any]:
+    clean_id = body.calendar_id.strip()
+    if not clean_id or any(ch.isspace() for ch in clean_id):
+        raise HTTPException(
+            status_code=400,
+            detail="Informe um e-mail ou ID de agenda válido (sem espaços).",
+        )
+    if clean_id.lower() == "primary":
+        clean_id = "primary"
+    else:
+        local, sep, domain = clean_id.partition("@")
+        if not sep or not local or "." not in domain or domain.startswith(".") or domain.endswith("."):
+            raise HTTPException(
+                status_code=400,
+                detail="Informe um e-mail válido do Google Agenda (ex.: nome@gmail.com) ou 'primary'.",
+            )
+
+    db.save_studio_settings({"google_calendar_id": clean_id})
+    settings.google_calendar_id = clean_id
+    calendar_service.set_calendar_id(clean_id)
+    logger.info("Google Calendar ID atualizado via painel para: %s", clean_id)
+    return {
+        "status": "updated",
+        "google_calendar_id": calendar_service.calendar_id,
+        "google_calendar_mode": "mock" if calendar_service.mock else "live",
+    }
 
 
 @app.get("/admin/contacts/summary", dependencies=[Depends(require_admin_key)])
@@ -1145,7 +1200,7 @@ async def list_calendar_events(
 
     return {
         "mode": "mock" if calendar_service.mock else "live",
-        "calendar_id": settings.google_calendar_id,
+        "calendar_id": calendar_service.calendar_id,
         "events": events,
     }
 

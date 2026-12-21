@@ -1,4 +1,25 @@
 const STORAGE_KEY = 'magaby_admin_key';
+const INSTALL_DISMISS_KEY = 'magaby_install_banner_dismissed';
+const MOBILE_MQ = window.matchMedia('(max-width: 780px)');
+
+function isMobileViewport() {
+  return MOBILE_MQ.matches;
+}
+
+function isStandaloneApp() {
+  return Boolean(window.navigator.standalone) || window.matchMedia('(display-mode: standalone)').matches;
+}
+
+function getPlatformInstallInfo() {
+  const ua = navigator.userAgent || '';
+  const isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const isCriOS = /CriOS|FxiOS|EdgiOS|OPiOS|Instagram|FBAN|FBAV|WhatsApp/i.test(ua);
+  return {
+    isIOS,
+    isNonSafariIOS: isIOS && isCriOS,
+    isStandalone: isStandaloneApp(),
+  };
+}
 
 const state = {
   apiKey: localStorage.getItem(STORAGE_KEY) || '',
@@ -18,6 +39,7 @@ const state = {
   mergedEvents: [],
   serviceTab: 'cabelo',
   simAttachment: null,
+  deferredInstallPrompt: null,
 };
 
 const VIEW_META = {
@@ -28,6 +50,21 @@ const VIEW_META = {
   simulator: ['Simulador IA', 'Teste respostas da assistente Gemini antes de publicar'],
   services: ['Serviços & Ajustes', 'Catálogo do studio, regras de agenda e lembretes'],
 };
+
+const VIEW_MOBILE_TITLE = {
+  overview: 'Visão Geral',
+  agenda: 'Agenda',
+  crm: 'Clientes',
+  inbox: 'Conversas',
+  simulator: 'Simulador IA',
+  services: 'Serviços',
+};
+
+function updateViewHeader(viewName) {
+  const [title, subtitle] = VIEW_META[viewName] || ['Painel', ''];
+  $('view-title').textContent = isMobileViewport() ? (VIEW_MOBILE_TITLE[viewName] || title) : title;
+  $('view-subtitle').textContent = subtitle;
+}
 
 const $ = (id) => document.getElementById(id);
 
@@ -112,39 +149,58 @@ function logout(errorMessage = '') {
 
 function switchView(viewName) {
   state.view = viewName;
-  document.querySelectorAll('.nav-item').forEach((btn) => {
+  document.querySelectorAll('.nav-item, .mobile-tab').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.view === viewName);
   });
   document.querySelectorAll('.view').forEach((sec) => {
     sec.classList.toggle('active', sec.id === `view-${viewName}`);
   });
-  const [title, subtitle] = VIEW_META[viewName] || ['Painel', ''];
-  $('view-title').textContent = title;
-  $('view-subtitle').textContent = subtitle;
+  updateViewHeader(viewName);
   closeMobileSidebar();
 
   if (viewName === 'agenda') loadAgendaView();
   if (viewName === 'crm') renderCrm();
-  if (viewName === 'inbox') renderInboxList();
+  if (viewName === 'inbox') {
+    closeMobileInboxThread();
+    renderInboxList();
+  }
   if (viewName === 'services') renderServicesView();
+
+  if (isMobileViewport()) {
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }
+}
+
+function updateBodyScrollLock() {
+  const sidebarOpen = $('sidebar')?.classList.contains('open');
+  const modalOpen = Boolean(document.querySelector('.modal:not(.hidden)'));
+  document.body.classList.toggle('scroll-locked', Boolean(sidebarOpen || modalOpen));
 }
 
 function openMobileSidebar() {
   $('sidebar').classList.add('open');
   $('sidebar-backdrop').classList.remove('hidden');
+  updateBodyScrollLock();
 }
 
 function closeMobileSidebar() {
   $('sidebar').classList.remove('open');
   $('sidebar-backdrop').classList.add('hidden');
+  updateBodyScrollLock();
 }
 
 function openModal(id) {
   $(id).classList.remove('hidden');
+  updateBodyScrollLock();
 }
 
 function closeModal(id) {
   $(id).classList.add('hidden');
+  updateBodyScrollLock();
+}
+
+function closeMobileInboxThread() {
+  $('inbox-layout')?.classList.remove('is-thread-open');
 }
 
 async function bootstrapDashboard() {
@@ -164,9 +220,12 @@ async function bootstrapDashboard() {
   renderServicesView();
 
   const handoffCount = overview.stats.handoff_count || 0;
-  const badge = $('nav-handoff-badge');
-  badge.textContent = handoffCount;
-  badge.classList.toggle('hidden', handoffCount === 0);
+  ['nav-handoff-badge', 'mobile-handoff-badge'].forEach((badgeId) => {
+    const badge = $(badgeId);
+    if (!badge) return;
+    badge.textContent = handoffCount > 99 ? '99+' : handoffCount;
+    badge.classList.toggle('hidden', handoffCount === 0);
+  });
 
   if (overview.integrations.google_sheets_url) {
     const link = $('open-sheets-link');
@@ -264,6 +323,7 @@ function renderOverview() {
       status: integrations.google_calendar_mode === 'live' ? 'Ao vivo' : 'Modo mock',
       cls: integrations.google_calendar_mode === 'live' ? 'pill-ok' : 'pill-warn',
       sub: integrations.google_calendar_id,
+      editableAction: 'gcal',
     },
     {
       name: 'Google Sheets',
@@ -277,12 +337,83 @@ function renderOverview() {
     .map(
       (t) => `
       <div class="integration-tile">
-        <div class="integration-name">${escapeHtml(t.name)}</div>
+        <div class="integration-tile-head">
+          <div class="integration-name">${escapeHtml(t.name)}</div>
+          ${t.editableAction === 'gcal' ? '<button type="button" class="btn btn-outline btn-xs integration-edit-btn" data-edit-gcal aria-label="Editar e-mail do Google Agenda">Editar</button>' : ''}
+        </div>
         <div><span class="pill ${t.cls}">${escapeHtml(t.status)}</span></div>
-        <div class="muted-sm">${escapeHtml(t.sub)}</div>
+        <div class="muted-sm" title="${escapeHtml(t.sub)}">${escapeHtml(t.sub)}</div>
       </div>`
     )
     .join('');
+
+  updateInstallBannerVisibility();
+}
+
+function updateInstallBannerVisibility() {
+  const banner = $('install-app-banner');
+  if (!banner) return;
+  const dismissed = localStorage.getItem(INSTALL_DISMISS_KEY) === '1';
+  banner.classList.toggle('hidden', isStandaloneApp() || dismissed);
+}
+
+function openGoogleCalendarModal() {
+  const integrations = state.overview?.integrations || {};
+  $('gcal-error').classList.add('hidden');
+  $('gcal-email-input').value = integrations.google_calendar_id || '';
+  const saEmail = integrations.google_service_account_email || '';
+  const saBox = $('gcal-sa-box');
+  if (saEmail) {
+    $('gcal-sa-email').textContent = saEmail;
+    saBox.classList.remove('hidden');
+  } else {
+    saBox.classList.add('hidden');
+  }
+  openModal('google-calendar-modal');
+  setTimeout(() => $('gcal-email-input')?.focus(), 60);
+}
+
+function openInstallAppModal() {
+  const info = getPlatformInstallInfo();
+  const statusPill = $('install-status-pill');
+  const nativeBtn = $('install-native-btn');
+  const safariNotice = $('install-safari-notice');
+
+  if (info.isStandalone) {
+    statusPill.className = 'pill pill-ok';
+    statusPill.textContent = 'Já instalado como App';
+  } else if (info.isIOS) {
+    statusPill.className = 'pill pill-ok';
+    statusPill.textContent = 'Pronto para iPhone';
+  } else {
+    statusPill.className = 'pill pill-neutral';
+    statusPill.textContent = 'Atalho de App (iPhone / Celular)';
+  }
+
+  nativeBtn.classList.toggle('hidden', !state.deferredInstallPrompt || info.isStandalone);
+  safariNotice.classList.toggle('hidden', !info.isNonSafariIOS);
+  closeMobileSidebar();
+  openModal('install-app-modal');
+}
+
+async function copyTextToClipboard(text, successMsg) {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const tmp = document.createElement('textarea');
+      tmp.value = text;
+      tmp.style.position = 'fixed';
+      tmp.style.opacity = '0';
+      document.body.appendChild(tmp);
+      tmp.select();
+      document.execCommand('copy');
+      tmp.remove();
+    }
+    toast(successMsg);
+  } catch {
+    toast('Não foi possível copiar automaticamente.', true);
+  }
 }
 
 const DOW_SHORT = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
@@ -290,6 +421,7 @@ const MONTH_NAMES = [
   'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
   'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro',
 ];
+const MONTH_SHORT = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
 
 function startOfDay(d) {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate());
@@ -323,10 +455,22 @@ function classifyEventColor(ev) {
   return 'ev-other';
 }
 
+function classifyEventDotColor(ev) {
+  const cls = classifyEventColor(ev);
+  if (cls === 'ev-progressiva') return 'dot-progressiva';
+  if (cls === 'ev-unha') return 'dot-unha';
+  if (cls === 'ev-botox') return 'dot-botox';
+  if (cls === 'ev-escova') return 'dot-escova';
+  if (cls === 'ev-google') return 'dot-google';
+  return 'dot-other';
+}
+
 function getCalRange() {
   const anchor = startOfDay(state.calAnchorDate);
   if (state.calMode === 'day') {
-    return { start: anchor, end: anchor, days: [anchor] };
+    const mon = getMonday(anchor);
+    const sun = addDays(mon, 6);
+    return { start: mon, end: sun, days: [anchor] };
   }
   if (state.calMode === 'month') {
     const firstOfMonth = new Date(anchor.getFullYear(), anchor.getMonth(), 1);
@@ -469,13 +613,48 @@ function layoutOverlappingEvents(dayEvents) {
   return positioned;
 }
 
+function renderMobileWeekStrip() {
+  const strip = $('cal-mobile-week-strip');
+  if (!strip) return;
+  if (state.calMode !== 'day') {
+    strip.classList.add('hidden');
+    strip.innerHTML = '';
+    return;
+  }
+  const anchor = startOfDay(state.calAnchorDate);
+  const mon = getMonday(anchor);
+  const today = startOfDay(new Date());
+  const days = [];
+  for (let i = 0; i < 7; i++) {
+    days.push(addDays(mon, i));
+  }
+
+  strip.innerHTML = days
+    .map((d) => {
+      const isSelected = isSameDay(d, anchor);
+      const isToday = isSameDay(d, today);
+      const hasEvents = state.mergedEvents.some((ev) => isSameDay(ev.start, d));
+      return `
+        <button type="button"
+          class="cal-strip-day ${isSelected ? 'is-selected' : ''} ${isToday ? 'is-today' : ''} ${hasEvents ? 'has-events' : ''}"
+          data-cal-jump-day="${formatDateInput(d)}"
+          aria-pressed="${isSelected ? 'true' : 'false'}">
+          <span class="cal-strip-dow">${DOW_SHORT[d.getDay()]}</span>
+          <span class="cal-strip-num">${d.getDate()}</span>
+          <span class="cal-strip-dot" aria-hidden="true"></span>
+        </button>`;
+    })
+    .join('');
+  strip.classList.remove('hidden');
+}
+
 function renderTimeGrid(days) {
   const START_HOUR = 8;
   const END_HOUR = 20;
   const HOUR_HEIGHT = 60;
   const totalHeight = (END_HOUR - START_HOUR + 1) * HOUR_HEIGHT;
   const today = new Date();
-  const colTemplate = `62px repeat(${days.length}, minmax(0, 1fr))`;
+  const minEventMins = isMobileViewport() ? 42 : 32;
 
   const hoursHtml = [];
   for (let h = START_HOUR; h <= END_HOUR; h++) {
@@ -518,7 +697,7 @@ function renderTimeGrid(days) {
           const startMins = (ev.start.getHours() - START_HOUR) * 60 + ev.start.getMinutes();
           const endMins = (ev.end.getHours() - START_HOUR) * 60 + ev.end.getMinutes();
           const clampedStart = Math.max(0, startMins);
-          const clampedEnd = Math.min((END_HOUR - START_HOUR + 1) * 60, Math.max(clampedStart + 32, endMins));
+          const clampedEnd = Math.min((END_HOUR - START_HOUR + 1) * 60, Math.max(clampedStart + minEventMins, endMins));
           const top = clampedStart;
           const height = clampedEnd - clampedStart;
           const widthPct = 100 / totalCols;
@@ -548,11 +727,11 @@ function renderTimeGrid(days) {
 
   return `
     <div class="cal-grid-wrap ${state.calMode === 'day' ? 'cal-mode-day' : ''}">
-      <div class="cal-header-row" style="grid-template-columns:${colTemplate}">
+      <div class="cal-header-row" style="--cal-days:${days.length}">
         <div class="cal-time-spacer"></div>
         ${headerHtml}
       </div>
-      <div class="cal-body-grid" style="grid-template-columns:${colTemplate}">
+      <div class="cal-body-grid" style="--cal-days:${days.length}">
         <div class="cal-time-axis">${hoursHtml.join('')}</div>
         ${colsHtml}
       </div>
@@ -574,6 +753,8 @@ function renderMonthGrid(days) {
       const dayEvents = state.mergedEvents.filter((ev) => isSameDay(ev.start, d));
       const shown = dayEvents.slice(0, 3);
       const extra = dayEvents.length - shown.length;
+      const dotsShown = dayEvents.slice(0, 4);
+      const dotsExtra = dayEvents.length - dotsShown.length;
 
       const chips = shown
         .map(
@@ -584,11 +765,19 @@ function renderMonthGrid(days) {
         )
         .join('');
 
+      const dotsHtml = dayEvents.length
+        ? `<div class="cal-month-dots" aria-label="${dayEvents.length} agendamento(s)">
+            ${dotsShown.map((ev) => `<span class="cal-month-dot ${classifyEventDotColor(ev)}"></span>`).join('')}
+            ${dotsExtra > 0 ? `<span class="cal-month-dot-extra">+${dotsExtra}</span>` : ''}
+          </div>`
+        : '';
+
       return `
         <div class="cal-month-cell ${isMuted ? 'is-muted' : ''} ${isToday ? 'is-today' : ''}" data-cal-jump-day="${dateStr}">
           <div class="cal-month-num">${d.getDate()}</div>
           ${chips}
           ${extra > 0 ? `<div class="cal-month-more">+${extra} mais</div>` : ''}
+          ${dotsHtml}
         </div>`;
     })
     .join('');
@@ -601,7 +790,11 @@ function updateCalPeriodLabel() {
   const label = $('cal-period-label');
   if (!label) return;
   if (state.calMode === 'day') {
-    label.textContent = `${DOW_SHORT[a.getDay()]}, ${a.getDate()} de ${MONTH_NAMES[a.getMonth()]} ${a.getFullYear()}`;
+    if (isMobileViewport()) {
+      label.textContent = `${DOW_SHORT[a.getDay()]}, ${a.getDate()} ${MONTH_SHORT[a.getMonth()]}`;
+    } else {
+      label.textContent = `${DOW_SHORT[a.getDay()]}, ${a.getDate()} de ${MONTH_NAMES[a.getMonth()]} ${a.getFullYear()}`;
+    }
   } else {
     label.textContent = `${MONTH_NAMES[a.getMonth()]} ${a.getFullYear()}`;
   }
@@ -639,14 +832,12 @@ async function loadAgendaView() {
   if (calData.error) {
     notice.textContent = `Não foi possível ler o Google Agenda: ${calData.error}`;
     notice.classList.remove('hidden');
-  } else if (calData.mode === 'mock') {
-    notice.textContent = 'Modo mock ativo (MOCK_GOOGLE=true). Clique em qualquer horário vazio para criar um agendamento.';
-    notice.classList.remove('hidden');
   } else {
     notice.classList.add('hidden');
   }
 
   renderNextApptToast();
+  renderMobileWeekStrip();
   $('calendar-stage').innerHTML = state.calMode === 'month' ? renderMonthGrid(days) : renderTimeGrid(days);
 }
 
@@ -707,21 +898,21 @@ function renderCrm() {
   if (isTable) {
     const tbody = $('crm-table-body');
     if (!filtered.length) {
-      tbody.innerHTML = '<tr><td colspan="7" class="empty-state">Nenhuma cliente encontrada.</td></tr>';
+      tbody.innerHTML = '<tr class="empty-row"><td colspan="7" class="empty-state">Nenhuma cliente encontrada.</td></tr>';
     } else {
       tbody.innerHTML = filtered
         .map(
           (c) => `
-          <tr>
-            <td><strong>${escapeHtml(c.name || 'Sem nome')}</strong></td>
-            <td>${escapeHtml(c.phone)}</td>
-            <td><span class="pill pill-neutral">${escapeHtml(c.funnel_stage)}</span></td>
-            <td>${escapeHtml(c.last_services || '—')}</td>
-            <td>${c.last_total_value ? formatMoney(c.last_total_value) : '—'}</td>
-            <td><span class="pill ${c.handoff_active ? 'pill-warn' : 'pill-ok'}">${c.handoff_active ? 'Pausada' : 'Ativa'}</span></td>
-            <td>
-              <button class="btn btn-outline btn-sm" data-edit-contact="${escapeHtml(c.phone)}">Editar</button>
-              <button class="btn btn-ghost btn-sm" data-open-chat="${escapeHtml(c.phone)}">Chat</button>
+          <tr class="crm-row">
+            <td class="crm-cell-name" data-label="Cliente"><strong>${escapeHtml(c.name || 'Sem nome')}</strong></td>
+            <td class="crm-cell-phone" data-label="WhatsApp">${escapeHtml(c.phone)}</td>
+            <td class="crm-cell-stage" data-label="Etapa"><span class="pill pill-neutral">${escapeHtml(c.funnel_stage)}</span></td>
+            <td class="crm-cell-services" data-label="Serviços">${escapeHtml(c.last_services || '—')}</td>
+            <td class="crm-cell-value" data-label="Valor">${c.last_total_value ? formatMoney(c.last_total_value) : '—'}</td>
+            <td class="crm-cell-ai" data-label="IA"><span class="pill ${c.handoff_active ? 'pill-warn' : 'pill-ok'}">${c.handoff_active ? 'Pausada' : 'Ativa'}</span></td>
+            <td class="crm-cell-actions">
+              <button type="button" class="btn btn-outline btn-sm" data-edit-contact="${escapeHtml(c.phone)}">Editar</button>
+              <button type="button" class="btn btn-ghost btn-sm" data-open-chat="${escapeHtml(c.phone)}">Chat</button>
             </td>
           </tr>`
         )
@@ -783,21 +974,21 @@ async function loadSheetsPreview() {
 
   const tbody = $('sheets-table-body');
   if (!data.rows || !data.rows.length) {
-    tbody.innerHTML = '<tr><td colspan="9" class="empty-state">Nenhuma linha retornada do Google Sheets.</td></tr>';
+    tbody.innerHTML = '<tr class="empty-row"><td colspan="9" class="empty-state">Nenhuma linha retornada do Google Sheets.</td></tr>';
   } else {
     tbody.innerHTML = data.rows
       .map(
         (r) => `
         <tr>
-          <td>${escapeHtml(r.phone)}</td>
-          <td>${escapeHtml(r.name)}</td>
-          <td>${escapeHtml(r.funnel_stage)}</td>
-          <td>${escapeHtml(r.services)}</td>
-          <td>${escapeHtml(r.total_value)}</td>
-          <td>${escapeHtml(r.appointment_dt)}</td>
-          <td>${escapeHtml(r.status)}</td>
-          <td>${escapeHtml(r.last_contact)}</td>
-          <td>${escapeHtml(r.notes)}</td>
+          <td data-label="Telefone">${escapeHtml(r.phone)}</td>
+          <td data-label="Nome">${escapeHtml(r.name)}</td>
+          <td data-label="Etapa">${escapeHtml(r.funnel_stage)}</td>
+          <td data-label="Serviço(s)">${escapeHtml(r.services)}</td>
+          <td data-label="Valor">${escapeHtml(r.total_value)}</td>
+          <td data-label="Agendamento">${escapeHtml(r.appointment_dt)}</td>
+          <td data-label="Status">${escapeHtml(r.status)}</td>
+          <td data-label="Último Contato">${escapeHtml(r.last_contact)}</td>
+          <td data-label="Observações">${escapeHtml(r.notes)}</td>
         </tr>`
       )
       .join('');
@@ -829,11 +1020,15 @@ function renderInboxList() {
 async function openConversation(phone) {
   state.selectedPhone = phone;
   renderInboxList();
+  $('inbox-layout')?.classList.add('is-thread-open');
   const data = await api(`/admin/contacts/${encodeURIComponent(phone)}/messages`);
   const contact = data.contact || { phone, name: phone };
 
   $('inbox-empty').classList.add('hidden');
   $('inbox-active').classList.remove('hidden');
+  if (isMobileViewport()) {
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }
   $('thread-name').textContent = contact.name || contact.phone;
   $('thread-meta').textContent = `${contact.phone} · ${contact.funnel_stage || 'Entrou em contato'}`;
 
@@ -1096,9 +1291,46 @@ function wireEvents() {
 
   $('logout-btn').addEventListener('click', () => logout());
   $('menu-toggle').addEventListener('click', openMobileSidebar);
+  $('sidebar-close-btn')?.addEventListener('click', closeMobileSidebar);
   $('sidebar-backdrop').addEventListener('click', closeMobileSidebar);
+  $('inbox-back-btn')?.addEventListener('click', closeMobileInboxThread);
 
-  document.querySelectorAll('.nav-item').forEach((btn) => {
+  let touchStartX = 0;
+  $('sidebar').addEventListener(
+    'touchstart',
+    (e) => {
+      touchStartX = e.touches[0]?.clientX || 0;
+    },
+    { passive: true }
+  );
+  $('sidebar').addEventListener(
+    'touchend',
+    (e) => {
+      const endX = e.changedTouches[0]?.clientX || 0;
+      if (touchStartX - endX > 60) {
+        closeMobileSidebar();
+      }
+    },
+    { passive: true }
+  );
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    closeMobileSidebar();
+    document.querySelectorAll('.modal:not(.hidden)').forEach((modal) => closeModal(modal.id));
+  });
+
+  MOBILE_MQ.addEventListener('change', () => {
+    if (!isMobileViewport()) {
+      closeMobileSidebar();
+    }
+    updateViewHeader(state.view);
+    if (state.view === 'agenda') {
+      updateCalPeriodLabel();
+    }
+  });
+
+  document.querySelectorAll('.nav-item, .mobile-tab').forEach((btn) => {
     btn.addEventListener('click', () => switchView(btn.dataset.view));
   });
 
@@ -1125,6 +1357,73 @@ function wireEvents() {
   $('agenda-new-btn').addEventListener('click', () => openBookModal());
   $('new-service-btn').addEventListener('click', () => openServiceModal());
   $('edit-studio-btn').addEventListener('click', () => openStudioModal());
+  $('overview-install-btn')?.addEventListener('click', openInstallAppModal);
+  $('sidebar-install-btn')?.addEventListener('click', openInstallAppModal);
+  $('install-banner-dismiss')?.addEventListener('click', () => {
+    localStorage.setItem(INSTALL_DISMISS_KEY, '1');
+    updateInstallBannerVisibility();
+  });
+
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    state.deferredInstallPrompt = e;
+  });
+
+  window.addEventListener('appinstalled', () => {
+    state.deferredInstallPrompt = null;
+    updateInstallBannerVisibility();
+    closeModal('install-app-modal');
+    toast('Magaby Beauty adicionado à tela inicial!');
+  });
+
+  $('install-native-btn')?.addEventListener('click', async () => {
+    if (!state.deferredInstallPrompt) return;
+    state.deferredInstallPrompt.prompt();
+    const choice = await state.deferredInstallPrompt.userChoice;
+    state.deferredInstallPrompt = null;
+    $('install-native-btn').classList.add('hidden');
+    if (choice?.outcome === 'accepted') {
+      toast('Instalação iniciada!');
+    }
+  });
+
+  $('install-copy-url-btn')?.addEventListener('click', () => {
+    copyTextToClipboard(window.location.origin, 'Link do painel copiado! Abra no Safari para adicionar à Tela de Início.');
+  });
+
+  $('gcal-copy-sa-btn')?.addEventListener('click', () => {
+    const email = $('gcal-sa-email')?.textContent?.trim();
+    if (email) copyTextToClipboard(email, 'E-mail da conta de serviço copiado!');
+  });
+
+  $('gcal-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const calendarId = $('gcal-email-input').value.trim();
+    if (!calendarId) {
+      $('gcal-error').textContent = 'Informe o e-mail ou ID do Google Agenda.';
+      $('gcal-error').classList.remove('hidden');
+      return;
+    }
+    try {
+      const res = await api('/admin/integrations/google-calendar', {
+        method: 'PATCH',
+        body: JSON.stringify({ calendar_id: calendarId }),
+      });
+      if (state.overview?.integrations) {
+        state.overview.integrations.google_calendar_id = res.google_calendar_id;
+        state.overview.integrations.google_calendar_mode = res.google_calendar_mode;
+      }
+      renderOverview();
+      if (state.view === 'agenda') {
+        await loadAgendaView();
+      }
+      closeModal('google-calendar-modal');
+      toast('Google Agenda atualizado com sucesso!');
+    } catch (err) {
+      $('gcal-error').textContent = err.message;
+      $('gcal-error').classList.remove('hidden');
+    }
+  });
 
   $('cal-prev-btn').addEventListener('click', () => {
     const a = state.calAnchorDate;
@@ -1177,6 +1476,11 @@ function wireEvents() {
     const closeEl = e.target.closest('[data-close-modal]');
     if (closeEl) {
       closeModal(closeEl.dataset.closeModal);
+    }
+
+    const editGcalBtn = e.target.closest('[data-edit-gcal]');
+    if (editGcalBtn) {
+      return openGoogleCalendarModal();
     }
 
     const calEventEl = e.target.closest('[data-cal-event-id]');
@@ -1570,6 +1874,8 @@ function wireEvents() {
 
 (async function init() {
   state.calAnchorDate = new Date();
+  state.calMode = isMobileViewport() ? 'day' : 'week';
+  updateViewHeader(state.view);
   wireEvents();
 
   if (state.apiKey) {

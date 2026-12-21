@@ -1,0 +1,26 @@
+{
+  "name": "Magaby Beauty — Painel de Gestão",
+  "short_name": "Magaby Beauty",
+  "description": "Painel de agenda, clientes e atendimento inteligente da Maíne Gabrielle.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#faf6f2",
+  "theme_color": "#faf6f2",
+  "lang": "pt-BR",
+  "icons": [
+    {
+      "src": "/static/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/static/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

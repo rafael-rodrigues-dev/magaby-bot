@@ -17,11 +17,26 @@ def test_dashboard_html_and_static_assets():
     assert res.status_code == 200
     assert "Magaby Beauty" in res.text
     assert "/static/app.js" in res.text
+    assert "viewport-fit=cover" in res.text
+    assert "apple-mobile-web-app-capable" in res.text
+    assert "/static/apple-touch-icon.png" in res.text
+    assert "/static/manifest.webmanifest" in res.text
+    assert 'id="mobile-tabbar"' in res.text
 
     css = client.get("/static/styles.css")
     assert css.status_code == 200
+    assert "safe-area-inset-bottom" in css.text
     js = client.get("/static/app.js")
     assert js.status_code == 200
+    manifest = client.get("/static/manifest.webmanifest")
+    assert manifest.status_code == 200
+    assert manifest.json()["display"] == "standalone"
+    icon = client.get("/static/apple-touch-icon.png")
+    assert icon.status_code == 200
+    assert icon.content.startswith(b"\x89PNG")
+    assert client.get("/apple-touch-icon.png").status_code == 200
+    assert client.get("/apple-touch-icon-precomposed.png").status_code == 200
+    assert client.get("/manifest.webmanifest").status_code == 200
 
 
 def test_admin_overview_and_appointments_flow(tmp_path, monkeypatch):
@@ -286,3 +301,40 @@ def test_photo_quote_end_to_end_owner_flow(tmp_path, monkeypatch):
     # Customer received the approved quote price and owner received confirmation
     assert any(to == "5512988881111" and "R$ 165,00" in txt for to, txt in sent_texts)
     assert any(to == "5512997720122" and "repassado" in txt for to, txt in sent_texts)
+
+
+def test_update_google_calendar_integration_persists(tmp_path, monkeypatch):
+    test_db = Database(str(tmp_path / "gcal_magaby.db"))
+    monkeypatch.setattr(main, "db", test_db)
+    orig_settings_cal = main.settings.google_calendar_id
+    orig_service_cal = main.calendar_service.calendar_id
+
+    client = TestClient(main.app)
+    headers = {"x-api-key": main.settings.admin_api_key}
+
+    try:
+        # Invalid email must be rejected
+        bad = client.patch(
+            "/admin/integrations/google-calendar",
+            headers=headers,
+            json={"calendar_id": "email-invalido"},
+        )
+        assert bad.status_code == 400
+
+        # Valid email updates live settings, service, overview, and persists in DB
+        ok = client.patch(
+            "/admin/integrations/google-calendar",
+            headers=headers,
+            json={"calendar_id": "maine.nova@gmail.com"},
+        )
+        assert ok.status_code == 200
+        assert ok.json()["google_calendar_id"] == "maine.nova@gmail.com"
+        assert main.calendar_service.calendar_id == "maine.nova@gmail.com"
+        assert test_db.get_studio_settings()["google_calendar_id"] == "maine.nova@gmail.com"
+
+        ov = client.get("/admin/overview", headers=headers)
+        assert ov.status_code == 200
+        assert ov.json()["integrations"]["google_calendar_id"] == "maine.nova@gmail.com"
+    finally:
+        main.settings.google_calendar_id = orig_settings_cal
+        main.calendar_service.set_calendar_id(orig_service_cal)

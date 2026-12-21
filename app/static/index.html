@@ -2,8 +2,17 @@
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#faf6f2" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Magaby Beauty" />
+  <meta name="format-detection" content="telephone=no" />
   <title>Magaby Beauty — Painel de Gestão</title>
+  <link rel="manifest" href="/static/manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="/static/icon.svg" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -37,10 +46,11 @@
     <aside id="sidebar" class="sidebar">
       <div class="sidebar-brand">
         <div class="brand-mark">MB</div>
-        <div>
+        <div class="sidebar-brand-text">
           <div class="brand-name">Magaby Beauty</div>
           <div class="brand-role">Painel do Studio</div>
         </div>
+        <button type="button" id="sidebar-close-btn" class="icon-btn mobile-only sidebar-close-btn" aria-label="Fechar menu">✕</button>
       </div>
 
       <nav class="sidebar-nav" aria-label="Navegação principal">
@@ -76,6 +86,7 @@
           <div class="studio-mini-title">Maíne Gabrielle</div>
           <div class="studio-mini-sub">Seg–Sáb · 08:00–19:00</div>
         </div>
+        <button type="button" id="sidebar-install-btn" class="btn btn-outline btn-sm btn-full">📲 Atalho no iPhone</button>
         <button id="logout-btn" class="btn btn-ghost btn-sm btn-full">Sair do painel</button>
       </div>
     </aside>
@@ -84,15 +95,15 @@
     <div class="main-area">
       <header class="topbar">
         <div class="topbar-left">
-          <button id="menu-toggle" class="icon-btn mobile-only" aria-label="Abrir menu">☰</button>
-          <div>
+          <button type="button" id="menu-toggle" class="icon-btn mobile-only" aria-label="Abrir menu">☰</button>
+          <div class="topbar-titles">
             <h1 id="view-title" class="page-title">Visão Geral</h1>
             <p id="view-subtitle" class="page-subtitle">Acompanhe o movimento do studio em tempo real</p>
           </div>
         </div>
         <div class="topbar-actions">
-          <button id="refresh-btn" class="btn btn-outline btn-sm" title="Atualizar dados">↻ Atualizar</button>
-          <button id="quick-book-btn" class="btn btn-primary btn-sm">+ Novo agendamento</button>
+          <button type="button" id="refresh-btn" class="btn btn-outline btn-sm" title="Atualizar dados" aria-label="Atualizar dados"><span aria-hidden="true">↻</span><span class="btn-label-desktop"> Atualizar</span></button>
+          <button type="button" id="quick-book-btn" class="btn btn-primary btn-sm"><span class="btn-label-desktop">+ Novo agendamento</span><span class="btn-label-mobile">+ Agendar</span></button>
         </div>
       </header>
 
@@ -147,6 +158,20 @@
             </div>
             <div id="overview-integrations" class="integration-grid"></div>
           </article>
+
+          <article id="install-app-banner" class="card install-banner">
+            <div class="install-banner-left">
+              <img src="/static/apple-touch-icon.png" alt="Ícone Magaby Beauty" class="install-banner-icon" />
+              <div class="install-banner-text">
+                <strong>Atalho na Tela Inicial do iPhone</strong>
+                <span class="muted-sm">Adicione o ícone do Magaby Beauty para abrir como um app em tela cheia.</span>
+              </div>
+            </div>
+            <div class="install-banner-actions">
+              <button type="button" id="overview-install-btn" class="btn btn-primary btn-sm">Criar atalho</button>
+              <button type="button" id="install-banner-dismiss" class="icon-btn install-banner-close" aria-label="Ocultar aviso">✕</button>
+            </div>
+          </article>
         </section>
 
         <!-- 2. AGENDA (Spike 1 — Grade Semanal Clássica) -->
@@ -166,7 +191,7 @@
                   <button class="seg-btn" data-cal-mode="month">Mês</button>
                 </div>
                 <span id="calendar-mode-pill" class="pill pill-neutral">Google Agenda</span>
-                <button id="agenda-new-btn" class="btn btn-primary btn-sm">+ Agendar cliente</button>
+                <button type="button" id="agenda-new-btn" class="btn btn-primary btn-sm"><span class="btn-label-desktop">+ Agendar cliente</span><span class="btn-label-mobile">+ Agendar</span></button>
               </div>
             </div>
 
@@ -182,6 +207,7 @@
             </div>
 
             <div id="google-events-notice" class="notice cal-notice hidden"></div>
+            <div id="cal-mobile-week-strip" class="cal-mobile-week-strip hidden" aria-label="Dias da semana"></div>
             <div id="calendar-stage" class="calendar-stage"></div>
           </div>
         </section>
@@ -207,7 +233,7 @@
 
           <div id="crm-table-wrap" class="card table-card">
             <div class="table-scroll">
-              <table class="data-table">
+              <table class="data-table responsive-cards-table crm-cards-table">
                 <thead>
                   <tr>
                     <th>Cliente</th>
@@ -233,7 +259,7 @@
             </div>
             <div id="sheets-notice" class="notice hidden"></div>
             <div class="table-scroll">
-              <table class="data-table">
+              <table class="data-table responsive-cards-table">
                 <thead>
                   <tr>
                     <th>Telefone</th>
@@ -255,7 +281,7 @@
 
         <!-- 4. CONVERSAS / INBOX -->
         <section id="view-inbox" class="view">
-          <div class="inbox-layout">
+          <div id="inbox-layout" class="inbox-layout">
             <aside class="card inbox-sidebar">
               <div class="inbox-sidebar-header">
                 <input id="inbox-search" type="search" class="input-search" placeholder="Filtrar conversas..." />
@@ -269,19 +295,22 @@
               </div>
               <div id="inbox-active" class="thread-container hidden">
                 <div class="thread-header">
-                  <div>
-                    <h2 id="thread-name">Cliente</h2>
-                    <p id="thread-meta" class="muted-sm"></p>
+                  <div class="thread-header-left">
+                    <button type="button" id="inbox-back-btn" class="icon-btn mobile-only inbox-back-btn" aria-label="Voltar para conversas">‹</button>
+                    <div class="thread-identity">
+                      <h2 id="thread-name">Cliente</h2>
+                      <p id="thread-meta" class="muted-sm"></p>
+                    </div>
                   </div>
                   <div class="thread-actions">
                     <span id="thread-ai-pill" class="pill pill-ok">IA Ativa</span>
-                    <button id="thread-toggle-ai-btn" class="btn btn-outline btn-sm">Pausar IA</button>
+                    <button type="button" id="thread-toggle-ai-btn" class="btn btn-outline btn-sm">Pausar IA</button>
                   </div>
                 </div>
                 <div id="thread-messages" class="chat-feed"></div>
                 <div class="thread-footer">
-                  <button id="thread-open-crm-btn" class="btn btn-ghost btn-sm">Editar no Funil</button>
-                  <button id="thread-book-btn" class="btn btn-primary btn-sm">+ Agendar para esta cliente</button>
+                  <button type="button" id="thread-open-crm-btn" class="btn btn-ghost btn-sm"><span class="btn-label-desktop">Editar no Funil</span><span class="btn-label-mobile">Editar funil</span></button>
+                  <button type="button" id="thread-book-btn" class="btn btn-primary btn-sm"><span class="btn-label-desktop">+ Agendar para esta cliente</span><span class="btn-label-mobile">+ Agendar</span></button>
                 </div>
               </div>
             </section>
@@ -298,7 +327,7 @@
               </div>
               <label class="field inline-field">
                 <span>Telefone teste</span>
-                <input id="sim-phone" type="text" value="5511999990000" />
+                <input id="sim-phone" type="tel" inputmode="tel" autocomplete="tel" value="5511999990000" />
               </label>
             </div>
             <div id="sim-feed" class="chat-feed sim-feed">
@@ -316,7 +345,7 @@
             </div>
             <form id="sim-form" class="sim-form">
               <input id="sim-photo-input" type="file" accept="image/*" class="hidden" />
-              <button type="button" id="sim-attach-btn" class="btn btn-outline sim-attach-btn" title="Anexar foto do cabelo">📷 Foto</button>
+              <button type="button" id="sim-attach-btn" class="btn btn-outline sim-attach-btn" title="Anexar foto do cabelo" aria-label="Anexar foto do cabelo"><span aria-hidden="true">📷</span><span class="btn-label-desktop"> Foto</span></button>
               <input id="sim-input" type="text" placeholder="Ex.: Oi! Quero fazer progressiva sem formol, quanto custa?" />
               <button type="submit" class="btn btn-primary">Enviar</button>
             </form>
@@ -371,6 +400,31 @@
         </section>
       </main>
     </div>
+
+    <!-- Barra de navegação inferior (mobile / iPhone) -->
+    <nav id="mobile-tabbar" class="mobile-tabbar" aria-label="Navegação rápida">
+      <button type="button" class="mobile-tab active" data-view="overview">
+        <span class="mobile-tab-icon" aria-hidden="true">◈</span>
+        <span class="mobile-tab-label">Início</span>
+      </button>
+      <button type="button" class="mobile-tab" data-view="agenda">
+        <span class="mobile-tab-icon" aria-hidden="true">◷</span>
+        <span class="mobile-tab-label">Agenda</span>
+      </button>
+      <button type="button" class="mobile-tab" data-view="crm">
+        <span class="mobile-tab-icon" aria-hidden="true">▤</span>
+        <span class="mobile-tab-label">Clientes</span>
+      </button>
+      <button type="button" class="mobile-tab" data-view="inbox">
+        <span class="mobile-tab-icon" aria-hidden="true">◎</span>
+        <span class="mobile-tab-label">Conversas</span>
+        <span id="mobile-handoff-badge" class="mobile-tab-badge hidden">0</span>
+      </button>
+      <button type="button" class="mobile-tab" data-view="services">
+        <span class="mobile-tab-icon" aria-hidden="true">◇</span>
+        <span class="mobile-tab-label">Serviços</span>
+      </button>
+    </nav>
   </div>
 
   <!-- Modal: Novo Agendamento -->
@@ -389,7 +443,7 @@
           </label>
           <label class="field">
             <span>WhatsApp (com DDI/DDD)</span>
-            <input id="book-phone" type="text" placeholder="5511999998888" required />
+            <input id="book-phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="5511999998888" required />
           </label>
         </div>
 
@@ -430,7 +484,7 @@
         <p id="book-error" class="form-error hidden"></p>
         <div class="modal-footer">
           <button type="button" class="btn btn-ghost" data-close-modal="book-modal">Cancelar</button>
-          <button type="submit" class="btn btn-primary">Confirmar agendamento</button>
+          <button type="submit" class="btn btn-primary"><span class="btn-label-desktop">Confirmar agendamento</span><span class="btn-label-mobile">Confirmar</span></button>
         </div>
       </form>
     </div>
@@ -463,7 +517,7 @@
         <p id="reschedule-error" class="form-error hidden"></p>
         <div class="modal-footer">
           <button type="button" class="btn btn-ghost" data-close-modal="reschedule-modal">Cancelar</button>
-          <button type="submit" class="btn btn-primary">Salvar novo horário</button>
+          <button type="submit" class="btn btn-primary"><span class="btn-label-desktop">Salvar novo horário</span><span class="btn-label-mobile">Salvar</span></button>
         </div>
       </form>
     </div>
@@ -492,7 +546,7 @@
         </label>
         <div class="modal-footer">
           <button type="button" class="btn btn-ghost" data-close-modal="contact-modal">Cancelar</button>
-          <button type="submit" class="btn btn-primary">Salvar e sincronizar</button>
+          <button type="submit" class="btn btn-primary"><span class="btn-label-desktop">Salvar e sincronizar</span><span class="btn-label-mobile">Salvar</span></button>
         </div>
       </form>
     </div>
@@ -528,7 +582,7 @@
         <div class="form-row">
           <label class="field">
             <span>Duração (minutos)</span>
-            <input id="service-duration" type="number" min="5" max="720" step="5" value="60" required />
+            <input id="service-duration" type="number" inputmode="numeric" min="5" max="720" step="5" value="60" required />
           </label>
           <label class="field">
             <span>Tipo de preço</span>
@@ -542,11 +596,11 @@
         <div class="form-row">
           <label class="field">
             <span id="service-price-label">Valor (R$)</span>
-            <input id="service-price" type="number" min="0" step="0.01" value="50" required />
+            <input id="service-price" type="number" inputmode="decimal" min="0" step="0.01" value="50" required />
           </label>
           <label id="service-price-max-wrap" class="field hidden">
             <span>Valor máximo (R$)</span>
-            <input id="service-price-max" type="number" min="0" step="0.01" placeholder="Ex.: 60" />
+            <input id="service-price-max" type="number" inputmode="decimal" min="0" step="0.01" placeholder="Ex.: 60" />
           </label>
         </div>
         <label class="checkbox-field">
@@ -630,23 +684,122 @@
         <div class="form-row">
           <label class="field">
             <span>Antecedência mínima (horas)</span>
-            <input id="studio-min-advance" type="number" min="0" max="168" required />
+            <input id="studio-min-advance" type="number" inputmode="numeric" min="0" max="168" required />
           </label>
           <label class="field">
             <span>Intervalo entre clientes (min)</span>
-            <input id="studio-buffer" type="number" min="0" max="240" step="5" required />
+            <input id="studio-buffer" type="number" inputmode="numeric" min="0" max="240" step="5" required />
           </label>
         </div>
         <label class="field">
           <span>Lembrete WhatsApp (horas antes)</span>
-          <input id="studio-reminder-hours" type="number" min="1" max="72" required />
+          <input id="studio-reminder-hours" type="number" inputmode="numeric" min="1" max="72" required />
         </label>
         <p id="studio-error" class="form-error hidden"></p>
         <div class="modal-footer">
           <button type="button" class="btn btn-ghost" data-close-modal="studio-modal">Cancelar</button>
-          <button type="submit" class="btn btn-primary">Salvar e sincronizar</button>
+          <button type="submit" class="btn btn-primary"><span class="btn-label-desktop">Salvar e sincronizar</span><span class="btn-label-mobile">Salvar</span></button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- Modal: Editar Google Agenda -->
+  <div id="google-calendar-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="gcal-modal-title">
+    <div class="modal-backdrop" data-close-modal="google-calendar-modal"></div>
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h2 id="gcal-modal-title">Editar Google Agenda</h2>
+        <button type="button" class="icon-btn" data-close-modal="google-calendar-modal" aria-label="Fechar">✕</button>
+      </div>
+      <form id="gcal-form" class="modal-body">
+        <p class="muted-sm">Altere o e-mail ou ID da agenda integrada para sincronizar novos agendamentos e horários livres.</p>
+        <label class="field">
+          <span>E-mail ou ID do Google Agenda</span>
+          <input id="gcal-email-input" type="text" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" placeholder="ex.: seuemail@gmail.com" required />
+        </label>
+        <div id="gcal-sa-box" class="sa-copy-box hidden">
+          <div class="sa-copy-label">Compartilhe a nova agenda (permissão de edição) com esta conta de serviço:</div>
+          <div class="sa-copy-row">
+            <code id="gcal-sa-email" class="sa-copy-code"></code>
+            <button type="button" id="gcal-copy-sa-btn" class="btn btn-outline btn-xs">Copiar</button>
+          </div>
+        </div>
+        <p id="gcal-error" class="form-error hidden"></p>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" data-close-modal="google-calendar-modal">Cancelar</button>
+          <button type="submit" class="btn btn-primary"><span class="btn-label-desktop">Salvar agenda</span><span class="btn-label-mobile">Salvar</span></button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Atalho na Tela Inicial (iPhone / App) -->
+  <div id="install-app-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="install-modal-title">
+    <div class="modal-backdrop" data-close-modal="install-app-modal"></div>
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h2 id="install-modal-title">Atalho na Tela Inicial</h2>
+        <button type="button" class="icon-btn" data-close-modal="install-app-modal" aria-label="Fechar">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="install-preview-stage">
+          <div class="ios-icon-mockup">
+            <img src="/static/apple-touch-icon.png" alt="Ícone Magaby Beauty" />
+            <span>Magaby Beauty</span>
+          </div>
+          <div class="install-preview-copy">
+            <span id="install-status-pill" class="pill pill-ok">Pronto para iPhone</span>
+            <p class="muted-sm">O painel abre em tela cheia, sem barras do navegador, com ícone exclusivo na tela inicial.</p>
+          </div>
+        </div>
+
+        <button type="button" id="install-native-btn" class="btn btn-primary btn-full hidden">Instalar aplicativo agora</button>
+
+        <div id="install-safari-notice" class="notice hidden">
+          No iPhone, o atalho só pode ser criado pelo navegador <strong>Safari</strong>. Copie o link abaixo e abra no Safari.
+        </div>
+
+        <ol class="install-steps">
+          <li class="install-step">
+            <span class="install-step-num">1</span>
+            <div class="install-step-body">
+              <strong>Abra este painel no Safari</strong>
+              <span class="muted-sm">Acesse o endereço do painel pelo Safari no seu iPhone.</span>
+            </div>
+          </li>
+          <li class="install-step">
+            <span class="install-step-num">2</span>
+            <div class="install-step-body">
+              <strong>
+                Toque em Compartilhar
+                <svg class="ios-inline-svg" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 3v12m0-12l-4 4m4-4l4 4M5 12v7a2 2 0 002 2h10a2 2 0 002-2v-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </strong>
+              <span class="muted-sm">Fica na barra inferior do Safari (ou dentro do menu <strong>•••</strong>).</span>
+            </div>
+          </li>
+          <li class="install-step">
+            <span class="install-step-num">3</span>
+            <div class="install-step-body">
+              <strong>
+                Toque em "Adicionar à Tela de Início"
+                <svg class="ios-inline-svg" viewBox="0 0 24 24" aria-hidden="true">
+                  <rect x="3" y="3" width="18" height="18" rx="4" fill="none" stroke="currentColor" stroke-width="2" />
+                  <path d="M12 8v8M8 12h8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+                </svg>
+              </strong>
+              <span class="muted-sm">Role a lista para baixo, selecione a opção e confirme em <strong>Adicionar</strong>.</span>
+            </div>
+          </li>
+        </ol>
+
+        <div class="modal-footer">
+          <button type="button" id="install-copy-url-btn" class="btn btn-outline">Copiar link</button>
+          <button type="button" class="btn btn-primary" data-close-modal="install-app-modal">Entendi</button>
+        </div>
+      </div>
     </div>
   </div>
 
