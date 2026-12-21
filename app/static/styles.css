@@ -102,9 +102,10 @@ h3,
 
 .auth-mark {
   margin: 0 auto 14px;
-  width: 52px;
-  height: 52px;
-  font-size: 20px;
+  width: 88px;
+  height: 88px;
+  border-radius: 20px;
+  box-shadow: 0 6px 18px rgba(74, 37, 46, 0.1);
 }
 
 .auth-title {
@@ -139,8 +140,8 @@ h3,
 
 /* Brand mark */
 .brand-mark {
-  width: 40px;
-  height: 40px;
+  width: 46px;
+  height: 46px;
   border-radius: 12px;
   background: linear-gradient(135deg, var(--plum), var(--brand));
   color: #fff;
@@ -150,6 +151,14 @@ h3,
   font-weight: 700;
   font-size: 15px;
   flex-shrink: 0;
+}
+
+.brand-logo {
+  display: block;
+  background: #f5efe9;
+  border: 1px solid var(--border);
+  object-fit: cover;
+  padding: 0;
 }
 
 /* Shell */
@@ -985,6 +994,121 @@ textarea:focus {
   border-bottom: 0;
 }
 
+/* CRM List */
+.crm-list-card {
+  padding: 0;
+  overflow: hidden;
+}
+
+.crm-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.crm-list-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 18px;
+  border-bottom: 1px solid #f2e9e3;
+  transition: background 0.12s;
+}
+
+.crm-list-item:last-child {
+  border-bottom: 0;
+}
+
+.crm-list-item:hover {
+  background: #fcf8f5;
+}
+
+.crm-avatar {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: var(--brand-soft);
+  color: var(--plum);
+  font-weight: 700;
+  font-size: 13px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  letter-spacing: 0.02em;
+}
+
+.crm-list-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.crm-list-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.crm-list-name {
+  color: var(--plum);
+  font-size: 14.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.crm-list-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+}
+
+.crm-ai-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.crm-ai-dot.is-active {
+  background: #2f8f5b;
+}
+
+.crm-ai-dot.is-paused {
+  background: #d98a26;
+}
+
+.crm-list-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+
+.crm-list-price {
+  color: var(--plum);
+  font-weight: 600;
+}
+
+.crm-paused-tag {
+  color: var(--warn-text);
+  font-weight: 600;
+}
+
+.crm-list-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 /* Kanban */
 .kanban-board {
   display: grid;
@@ -1521,12 +1645,8 @@ textarea:focus {
   border-radius: 3px;
 }
 
-.dot-progressiva { background: #d9a043; }
+.dot-cabelo { background: #d9a043; }
 .dot-unha { background: #cf6f94; }
-.dot-botox { background: #8c72c7; }
-.dot-escova { background: #5a9e7f; }
-.dot-google { background: #4c8ec9; }
-.dot-other { background: var(--brand); }
 
 .next-appt-toast {
   display: inline-flex;
@@ -1770,30 +1890,14 @@ textarea:focus {
   margin-top: 2px;
 }
 
-/* Cores pastel por serviço (Spike 1) */
-.ev-progressiva {
+/* Cores pastel por categoria (Cabelo e Unha) */
+.ev-cabelo {
   background: #fbf1da;
   border-left-color: #d9a043;
 }
 .ev-unha {
   background: #f9e6ee;
   border-left-color: #cf6f94;
-}
-.ev-botox {
-  background: #eee9fa;
-  border-left-color: #8c72c7;
-}
-.ev-escova {
-  background: #e5f3ec;
-  border-left-color: #5a9e7f;
-}
-.ev-google {
-  background: #e5f1fa;
-  border-left-color: #4c8ec9;
-}
-.ev-other {
-  background: #f5e6df;
-  border-left-color: var(--brand);
 }
 
 /* Visão Mês */
@@ -2425,12 +2529,6 @@ textarea:focus {
     text-align: center;
   }
 
-  #agenda-new-btn {
-    flex: 1;
-    min-height: 40px;
-    white-space: nowrap;
-  }
-
   .calendar-subbar {
     padding: 10px 14px;
     gap: 10px;
@@ -2637,11 +2735,37 @@ textarea:focus {
     text-align: center;
   }
 
-  #crm-table-wrap.table-card {
-    background: transparent;
-    border: 0;
-    box-shadow: none;
-    overflow: visible;
+  /* Clientes em lista compacta no iPhone */
+  .crm-list-card {
+    padding: 0;
+  }
+
+  .crm-list-item {
+    display: grid;
+    grid-template-columns: 36px minmax(0, 1fr);
+    gap: 8px 10px;
+    padding: 12px 14px;
+    align-items: start;
+  }
+
+  .crm-avatar {
+    width: 36px;
+    height: 36px;
+    font-size: 12.5px;
+    margin-top: 2px;
+  }
+
+  .crm-list-actions {
+    grid-column: 2;
+    justify-content: flex-start;
+    gap: 8px;
+    padding-top: 2px;
+  }
+
+  .crm-list-actions .btn-xs {
+    min-height: 34px;
+    padding: 5px 13px;
+    font-size: 12.5px;
   }
 
   .responsive-cards-table,
@@ -2706,31 +2830,6 @@ textarea:focus {
     color: var(--text-muted);
     text-align: left;
     flex-shrink: 0;
-  }
-
-  .crm-cards-table td.crm-cell-name {
-    font-size: 15.5px;
-    color: var(--plum);
-    padding: 0 0 9px;
-    margin-bottom: 2px;
-    border-bottom: 1px solid var(--border);
-    justify-content: flex-start;
-    text-align: left;
-  }
-
-  .crm-cards-table td.crm-cell-name::before {
-    display: none;
-  }
-
-  .crm-cards-table td.crm-cell-actions {
-    padding: 10px 0 0;
-    border-bottom: 0;
-    gap: 8px;
-  }
-
-  .crm-cards-table td.crm-cell-actions .btn {
-    flex: 1;
-    min-height: 42px;
   }
 
   /* Kanban com rolagem lateral suave + snap no iPhone */

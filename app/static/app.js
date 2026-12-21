@@ -28,7 +28,7 @@ const state = {
   contacts: [],
   appointments: [],
   calendarEvents: [],
-  crmMode: 'table',
+  crmMode: 'list',
   selectedPhone: null,
   rescheduleEvent: null,
   editingContact: null,
@@ -446,23 +446,32 @@ function formatHHMM(d) {
 }
 
 function classifyEventColor(ev) {
-  if (ev.kind === 'google') return 'ev-google';
+  const catalogServices = state.overview?.catalog?.services || [];
+  const rawNames = (ev.rawAppointment?.services || []).map((s) => String(s || '').trim().toLowerCase());
+  if (rawNames.length && catalogServices.length) {
+    const matched = catalogServices.filter(
+      (s) => rawNames.includes(s.name.toLowerCase()) || rawNames.includes(s.id.toLowerCase())
+    );
+    if (matched.some((s) => normalizeServiceCategory(s.category) === 'unha')) {
+      return 'ev-unha';
+    }
+    if (matched.some((s) => normalizeServiceCategory(s.category) === 'cabelo')) {
+      return 'ev-cabelo';
+    }
+  }
   const text = `${ev.servicesLabel || ''} ${ev.title || ''}`.toLowerCase();
-  if (text.includes('progressiva')) return 'ev-progressiva';
-  if (text.includes('unha') || text.includes('gel')) return 'ev-unha';
-  if (text.includes('botox')) return 'ev-botox';
-  if (text.includes('escova')) return 'ev-escova';
-  return 'ev-other';
+  const nailKeywords = [
+    'unha', 'gel', 'blindagem', 'molde', 'fibra', 'francesinha',
+    'encapsulada', 'cromado', 'esmalta', 'alongamento', 'remoção', 'remocao',
+  ];
+  if (nailKeywords.some((kw) => text.includes(kw))) {
+    return 'ev-unha';
+  }
+  return 'ev-cabelo';
 }
 
 function classifyEventDotColor(ev) {
-  const cls = classifyEventColor(ev);
-  if (cls === 'ev-progressiva') return 'dot-progressiva';
-  if (cls === 'ev-unha') return 'dot-unha';
-  if (cls === 'ev-botox') return 'dot-botox';
-  if (cls === 'ev-escova') return 'dot-escova';
-  if (cls === 'ev-google') return 'dot-google';
-  return 'dot-other';
+  return classifyEventColor(ev) === 'ev-unha' ? 'dot-unha' : 'dot-cabelo';
 }
 
 function getCalRange() {
@@ -816,18 +825,6 @@ async function loadAgendaView() {
   state.calendarEvents = calData.events || [];
   state.mergedEvents = mergeAgendaEvents(appts, state.calendarEvents);
 
-  const modePill = $('calendar-mode-pill');
-  if (calData.mode === 'live') {
-    modePill.className = 'pill pill-ok';
-    modePill.textContent = 'Google Agenda (ao vivo)';
-  } else if (calData.mode === 'error') {
-    modePill.className = 'pill pill-err';
-    modePill.textContent = 'Erro no Google Agenda';
-  } else {
-    modePill.className = 'pill pill-warn';
-    modePill.textContent = 'Google Agenda (mock)';
-  }
-
   const notice = $('google-events-notice');
   if (calData.error) {
     notice.textContent = `Não foi possível ler o Google Agenda: ${calData.error}`;
@@ -889,33 +886,58 @@ function getFilteredContacts() {
   });
 }
 
+function getInitials(name, phone) {
+  const clean = String(name || '').trim();
+  if (clean) {
+    const parts = clean.split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) {
+      return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+    }
+    return clean.slice(0, 2).toUpperCase();
+  }
+  const digits = String(phone || '').replace(/\D/g, '');
+  return digits ? digits.slice(-2) : 'MB';
+}
+
 function renderCrm() {
   const filtered = getFilteredContacts();
-  const isTable = state.crmMode === 'table';
-  $('crm-table-wrap').classList.toggle('hidden', !isTable);
-  $('crm-kanban-wrap').classList.toggle('hidden', isTable);
+  const isList = state.crmMode !== 'kanban';
+  $('crm-list-wrap').classList.toggle('hidden', !isList);
+  $('crm-kanban-wrap').classList.toggle('hidden', isList);
 
-  if (isTable) {
-    const tbody = $('crm-table-body');
+  if (isList) {
+    const listEl = $('crm-list-body');
     if (!filtered.length) {
-      tbody.innerHTML = '<tr class="empty-row"><td colspan="7" class="empty-state">Nenhuma cliente encontrada.</td></tr>';
+      listEl.innerHTML = '<div class="empty-state">Nenhuma cliente encontrada.</div>';
     } else {
-      tbody.innerHTML = filtered
-        .map(
-          (c) => `
-          <tr class="crm-row">
-            <td class="crm-cell-name" data-label="Cliente"><strong>${escapeHtml(c.name || 'Sem nome')}</strong></td>
-            <td class="crm-cell-phone" data-label="WhatsApp">${escapeHtml(c.phone)}</td>
-            <td class="crm-cell-stage" data-label="Etapa"><span class="pill pill-neutral">${escapeHtml(c.funnel_stage)}</span></td>
-            <td class="crm-cell-services" data-label="Serviços">${escapeHtml(c.last_services || '—')}</td>
-            <td class="crm-cell-value" data-label="Valor">${c.last_total_value ? formatMoney(c.last_total_value) : '—'}</td>
-            <td class="crm-cell-ai" data-label="IA"><span class="pill ${c.handoff_active ? 'pill-warn' : 'pill-ok'}">${c.handoff_active ? 'Pausada' : 'Ativa'}</span></td>
-            <td class="crm-cell-actions">
-              <button type="button" class="btn btn-outline btn-sm" data-edit-contact="${escapeHtml(c.phone)}">Editar</button>
-              <button type="button" class="btn btn-ghost btn-sm" data-open-chat="${escapeHtml(c.phone)}">Chat</button>
-            </td>
-          </tr>`
-        )
+      listEl.innerHTML = filtered
+        .map((c) => {
+          const initials = getInitials(c.name, c.phone);
+          const aiTitle = c.handoff_active ? 'IA Pausada (atendimento humano)' : 'IA Ativa';
+          return `
+          <div class="crm-list-item">
+            <div class="crm-avatar" aria-hidden="true">${escapeHtml(initials)}</div>
+            <div class="crm-list-main">
+              <div class="crm-list-top">
+                <strong class="crm-list-name">${escapeHtml(c.name || 'Sem nome')}</strong>
+                <div class="crm-list-badges">
+                  <span class="pill pill-neutral">${escapeHtml(c.funnel_stage)}</span>
+                  <span class="crm-ai-dot ${c.handoff_active ? 'is-paused' : 'is-active'}" title="${aiTitle}" aria-label="${aiTitle}"></span>
+                </div>
+              </div>
+              <div class="crm-list-meta">
+                <span>${escapeHtml(c.phone)}</span>
+                ${c.last_services ? `<span>· ${escapeHtml(c.last_services)}</span>` : ''}
+                ${c.last_total_value ? `<span class="crm-list-price">· ${formatMoney(c.last_total_value)}</span>` : ''}
+                ${c.handoff_active ? '<span class="crm-paused-tag">· IA pausada</span>' : ''}
+              </div>
+            </div>
+            <div class="crm-list-actions">
+              <button type="button" class="btn btn-outline btn-xs" data-edit-contact="${escapeHtml(c.phone)}">Editar</button>
+              <button type="button" class="btn btn-ghost btn-xs" data-open-chat="${escapeHtml(c.phone)}">Chat</button>
+            </div>
+          </div>`;
+        })
         .join('');
     }
   } else {
@@ -1354,7 +1376,6 @@ function wireEvents() {
   });
 
   $('quick-book-btn').addEventListener('click', () => openBookModal());
-  $('agenda-new-btn').addEventListener('click', () => openBookModal());
   $('new-service-btn').addEventListener('click', () => openServiceModal());
   $('edit-studio-btn').addEventListener('click', () => openStudioModal());
   $('overview-install-btn')?.addEventListener('click', openInstallAppModal);

@@ -6,18 +6,18 @@
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait-primary",
-  "background_color": "#faf6f2",
+  "background_color": "#f5efe9",
   "theme_color": "#faf6f2",
   "lang": "pt-BR",
   "icons": [
     {
-      "src": "/static/apple-touch-icon.png",
+      "src": "/static/apple-touch-icon.png?v=2",
       "sizes": "180x180",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/static/icon-512.png",
+      "src": "/static/icon-512.png?v=2",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"

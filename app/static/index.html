@@ -10,9 +10,9 @@
   <meta name="apple-mobile-web-app-title" content="Magaby Beauty" />
   <meta name="format-detection" content="telephone=no" />
   <title>Magaby Beauty — Painel de Gestão</title>
-  <link rel="manifest" href="/static/manifest.webmanifest" />
-  <link rel="icon" type="image/svg+xml" href="/static/icon.svg" />
-  <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png" />
+  <link rel="manifest" href="/static/manifest.webmanifest?v=2" />
+  <link rel="icon" type="image/png" sizes="64x64" href="/static/favicon.png?v=2" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png?v=2" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -22,7 +22,7 @@
   <!-- Tela de Acesso -->
   <div id="auth-screen" class="auth-screen">
     <div class="auth-card">
-      <div class="brand-mark auth-mark">MB</div>
+      <img src="/static/logo.png?v=2" alt="Magaby Beauty — Maíne Gabriele Studio" class="brand-mark brand-logo auth-mark" />
       <h1 class="auth-title">Magaby Beauty</h1>
       <p class="auth-subtitle">Painel de agenda, clientes e atendimento inteligente da Maíne Gabrielle.</p>
       <form id="auth-form" class="auth-form">
@@ -45,7 +45,7 @@
     <!-- Menu Lateral -->
     <aside id="sidebar" class="sidebar">
       <div class="sidebar-brand">
-        <div class="brand-mark">MB</div>
+        <img src="/static/logo.png?v=2" alt="Magaby Beauty" class="brand-mark brand-logo" />
         <div class="sidebar-brand-text">
           <div class="brand-name">Magaby Beauty</div>
           <div class="brand-role">Painel do Studio</div>
@@ -161,7 +161,7 @@
 
           <article id="install-app-banner" class="card install-banner">
             <div class="install-banner-left">
-              <img src="/static/apple-touch-icon.png" alt="Ícone Magaby Beauty" class="install-banner-icon" />
+              <img src="/static/apple-touch-icon.png?v=2" alt="Logo Magaby Beauty" class="install-banner-icon" />
               <div class="install-banner-text">
                 <strong>Atalho na Tela Inicial do iPhone</strong>
                 <span class="muted-sm">Adicione o ícone do Magaby Beauty para abrir como um app em tela cheia.</span>
@@ -190,18 +190,13 @@
                   <button class="seg-btn active" data-cal-mode="week">Semana</button>
                   <button class="seg-btn" data-cal-mode="month">Mês</button>
                 </div>
-                <span id="calendar-mode-pill" class="pill pill-neutral">Google Agenda</span>
-                <button type="button" id="agenda-new-btn" class="btn btn-primary btn-sm"><span class="btn-label-desktop">+ Agendar cliente</span><span class="btn-label-mobile">+ Agendar</span></button>
               </div>
             </div>
 
             <div class="calendar-subbar">
               <div class="calendar-legend">
-                <span class="legend-item"><span class="legend-dot dot-progressiva"></span>Progressiva</span>
-                <span class="legend-item"><span class="legend-dot dot-unha"></span>Unha em Gel</span>
-                <span class="legend-item"><span class="legend-dot dot-botox"></span>Botox</span>
-                <span class="legend-item"><span class="legend-dot dot-escova"></span>Escova</span>
-                <span class="legend-item"><span class="legend-dot dot-google"></span>Google Agenda</span>
+                <span class="legend-item"><span class="legend-dot dot-cabelo"></span>Cabelo</span>
+                <span class="legend-item"><span class="legend-dot dot-unha"></span>Unha</span>
               </div>
               <div id="next-appt-toast" class="next-appt-toast hidden" role="button" tabindex="0"></div>
             </div>
@@ -223,31 +218,16 @@
             </div>
             <div class="toolbar-group">
               <div class="segmented">
-                <button class="seg-btn active" data-crm-mode="table">Tabela</button>
-                <button class="seg-btn" data-crm-mode="kanban">Funil</button>
+                <button type="button" class="seg-btn active" data-crm-mode="list">Lista</button>
+                <button type="button" class="seg-btn" data-crm-mode="kanban">Funil</button>
               </div>
               <a id="open-sheets-link" href="#" target="_blank" rel="noopener" class="btn btn-outline btn-sm hidden">Abrir Planilha ↗</a>
               <button id="sync-sheets-btn" class="btn btn-outline btn-sm">Ver Google Sheets</button>
             </div>
           </div>
 
-          <div id="crm-table-wrap" class="card table-card">
-            <div class="table-scroll">
-              <table class="data-table responsive-cards-table crm-cards-table">
-                <thead>
-                  <tr>
-                    <th>Cliente</th>
-                    <th>WhatsApp</th>
-                    <th>Etapa do Funil</th>
-                    <th>Últimos Serviços</th>
-                    <th>Valor</th>
-                    <th>IA</th>
-                    <th>Ações</th>
-                  </tr>
-                </thead>
-                <tbody id="crm-table-body"></tbody>
-              </table>
-            </div>
+          <div id="crm-list-wrap" class="card crm-list-card">
+            <div id="crm-list-body" class="crm-list"></div>
           </div>
 
           <div id="crm-kanban-wrap" class="kanban-board hidden"></div>
@@ -745,7 +725,7 @@
       <div class="modal-body">
         <div class="install-preview-stage">
           <div class="ios-icon-mockup">
-            <img src="/static/apple-touch-icon.png" alt="Ícone Magaby Beauty" />
+            <img src="/static/apple-touch-icon.png?v=2" alt="Logo Magaby Beauty" />
             <span>Magaby Beauty</span>
           </div>
           <div class="install-preview-copy">

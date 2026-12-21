@@ -20,6 +20,7 @@ def test_dashboard_html_and_static_assets():
     assert "viewport-fit=cover" in res.text
     assert "apple-mobile-web-app-capable" in res.text
     assert "/static/apple-touch-icon.png" in res.text
+    assert "/static/logo.png" in res.text
     assert "/static/manifest.webmanifest" in res.text
     assert 'id="mobile-tabbar"' in res.text
 
@@ -34,6 +35,9 @@ def test_dashboard_html_and_static_assets():
     icon = client.get("/static/apple-touch-icon.png")
     assert icon.status_code == 200
     assert icon.content.startswith(b"\x89PNG")
+    logo = client.get("/static/logo.png")
+    assert logo.status_code == 200
+    assert logo.content.startswith(b"\x89PNG")
     assert client.get("/apple-touch-icon.png").status_code == 200
     assert client.get("/apple-touch-icon-precomposed.png").status_code == 200
     assert client.get("/manifest.webmanifest").status_code == 200
