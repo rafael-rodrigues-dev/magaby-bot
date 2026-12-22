@@ -239,6 +239,53 @@ class GoogleCalendarService:
         service = self._get_service()
         service.events().delete(calendarId=self.calendar_id, eventId=event_id).execute()
 
+    def create_block_event(
+        self,
+        title: str,
+        start_dt: datetime,
+        end_dt: datetime,
+        reason: str = "",
+    ) -> dict[str, Any]:
+        """Create a blocking event in Google Calendar so no client can book in this interval."""
+        local_start = start_dt.astimezone(self.tz)
+        local_end = end_dt.astimezone(self.tz)
+        summary = f"[BLOQUEIO] {title.strip() or 'Indisponível'}"
+        description = f"Bloqueio solicitado pela proprietária ({STUDIO_INFO['owner']})."
+        if reason.strip():
+            description += f"\nMotivo: {reason.strip()}"
+
+        if self.mock:
+            ev_id = f"block_{uuid.uuid4().hex[:10]}"
+            self._mock_events[ev_id] = {
+                "id": ev_id,
+                "summary": summary,
+                "description": description,
+                "start": local_start,
+                "end": local_end,
+            }
+            logger.info("[MOCK CALENDAR] Bloqueio criado: %s (%s - %s)", summary, local_start, local_end)
+            return {
+                "event_id": ev_id,
+                "summary": summary,
+                "start_iso": local_start.isoformat(),
+                "end_iso": local_end.isoformat(),
+            }
+
+        service = self._get_service()
+        body = {
+            "summary": summary,
+            "description": description,
+            "start": {"dateTime": local_start.isoformat(), "timeZone": self.settings.timezone},
+            "end": {"dateTime": local_end.isoformat(), "timeZone": self.settings.timezone},
+        }
+        created = service.events().insert(calendarId=self.calendar_id, body=body).execute()
+        return {
+            "event_id": created["id"],
+            "summary": summary,
+            "start_iso": local_start.isoformat(),
+            "end_iso": local_end.isoformat(),
+        }
+
     def list_events(self, start_date: date, end_date: date) -> list[dict[str, Any]]:
         """List calendar events between start_date and end_date (inclusive)."""
         range_start = datetime.combine(start_date, time(0, 0), tzinfo=self.tz)

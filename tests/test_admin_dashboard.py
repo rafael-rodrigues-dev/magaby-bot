@@ -342,3 +342,70 @@ def test_update_google_calendar_integration_persists(tmp_path, monkeypatch):
     finally:
         main.settings.google_calendar_id = orig_settings_cal
         main.calendar_service.set_calendar_id(orig_service_cal)
+
+
+def test_daily_owner_agenda_and_owner_security(tmp_path, monkeypatch):
+    import asyncio
+    from app.services.scheduler import build_daily_owner_agenda_message, create_scheduler, send_daily_owner_agenda
+
+    test_db = Database(str(tmp_path / "owner_magaby.db"))
+    monkeypatch.setattr(main, "db", test_db)
+    monkeypatch.setattr(main.studio_agent, "db", test_db)
+    monkeypatch.setattr(main.calendar_service, "mock", True)
+    monkeypatch.setattr(main.settings, "owner_whatsapp_number", "5512981944949")
+
+    # 1. Scheduler registers 08:00 daily job
+    sched = create_scheduler(main.settings, test_db, main.evolution_client, calendar=main.calendar_service)
+    job = sched.get_job("magaby_daily_owner_agenda")
+    assert job is not None
+    assert "hour='8'" in str(job.trigger) and "minute='0'" in str(job.trigger)
+
+    # 2. Daily agenda message addresses owner as "chefinha" and lists today's appointments
+    today = datetime.now(TZ).date()
+    start_dt = datetime(today.year, today.month, today.day, 10, 0, tzinfo=TZ)
+    end_dt = datetime(today.year, today.month, today.day, 11, 0, tzinfo=TZ)
+    test_db.save_appointment(
+        calendar_event_id="evt_morning_1",
+        phone="5511999991111",
+        customer_name="Beatriz Costa",
+        services=["Hidratação"],
+        total_minutes=60,
+        total_price=75.0,
+        start_iso=start_dt.isoformat(),
+        end_iso=end_dt.isoformat(),
+    )
+    msg = build_daily_owner_agenda_message(main.settings, test_db, calendar=main.calendar_service, target_date=today)
+    assert "Bom dia, chefinha!" in msg
+    assert "Beatriz Costa" in msg
+    assert "R$ 75,00" in msg
+
+    sent_messages: list[tuple[str, str]] = []
+
+    class FakeWA:
+        async def send_text(self, to: str, body: str):
+            sent_messages.append((to, body))
+            return {"ok": True}
+
+    ok = asyncio.run(send_daily_owner_agenda(main.settings, test_db, FakeWA(), calendar=main.calendar_service))
+    assert ok is True
+    assert len(sent_messages) == 1
+    assert sent_messages[0][0] == "5512981944949"
+    assert "Bom dia, chefinha!" in sent_messages[0][1]
+
+    # 3. Blocking a time slot prevents clients from booking inside that interval
+    future_day = date.today() + timedelta(days=3)
+    if future_day.weekday() == 6:
+        future_day += timedelta(days=1)
+    blk_start = datetime(future_day.year, future_day.month, future_day.day, 14, 0, tzinfo=TZ)
+    blk_end = datetime(future_day.year, future_day.month, future_day.day, 18, 0, tzinfo=TZ)
+    main.calendar_service.create_block_event("Compromisso pessoal", blk_start, blk_end, reason="Médico")
+    avail, _ = main.calendar_service.is_slot_available(
+        datetime(future_day.year, future_day.month, future_day.day, 15, 0, tzinfo=TZ),
+        60,
+    )
+    assert avail is False
+
+    # 4. Security guard: non-owner number is strictly rejected by handle_owner_message
+    denied = main.studio_agent.handle_owner_message("5511988887777", "Bloqueia minha agenda amanhã")
+    assert denied["authorized"] is False
+    assert "autorizado" in denied["reply"].lower()

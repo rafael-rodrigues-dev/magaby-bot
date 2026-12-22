@@ -26,12 +26,12 @@ from app.catalog import (
 )
 from app.config import get_settings
 from app.database import Database
-from app.services.agent import StudioAgent
+from app.services.agent import StudioAgent, is_owner_phone
 from app.services.evolution import EvolutionClient
 from app.services.google_auth import get_service_account_email
 from app.services.google_calendar import GoogleCalendarService
 from app.services.google_sheets import GoogleSheetsService
-from app.services.scheduler import create_scheduler, send_due_reminders
+from app.services.scheduler import create_scheduler, send_daily_owner_agenda, send_due_reminders
 from app.services.whatsapp import WhatsAppClient
 
 settings = get_settings()
@@ -59,9 +59,9 @@ studio_agent = StudioAgent(settings, db, calendar_service, sheets_service)
 async def lifespan(_: FastAPI):
     scheduler = None
     if settings.enable_scheduler:
-        scheduler = create_scheduler(settings, db, whatsapp_client)
+        scheduler = create_scheduler(settings, db, whatsapp_client, calendar=calendar_service)
         scheduler.start()
-        logger.info("Agendador de lembretes iniciado (%sh antes).", settings.reminder_hours_before)
+        logger.info("Agendador iniciado (lembretes %sh antes + agenda diária às 08:00).", settings.reminder_hours_before)
     yield
     if scheduler is not None:
         scheduler.shutdown(wait=False)
@@ -208,19 +208,7 @@ def _digits_only(phone: str) -> str:
 
 
 def _is_owner_phone(sender_phone: str) -> bool:
-    owner_digits = _digits_only(settings.owner_whatsapp_number)
-    sender_digits = _digits_only(sender_phone)
-    if not owner_digits or not sender_digits:
-        return False
-    if sender_digits == owner_digits:
-        return True
-    # Handle Brazil 9th-digit variation (55 + DD + 9 + 8 digits vs 55 + DD + 8 digits)
-    def _strip_br_nine(d: str) -> str:
-        if d.startswith("55") and len(d) == 13 and d[4] == "9":
-            return d[:4] + d[5:]
-        return d
-
-    return _strip_br_nine(sender_digits) == _strip_br_nine(owner_digits)
+    return is_owner_phone(sender_phone, settings.owner_whatsapp_number)
 
 
 def _parse_owner_quote_reply(text: str) -> tuple[int | None, float | None, str]:
@@ -262,13 +250,7 @@ async def _handle_owner_quote_reply(text: str, client: Any) -> bool:
 
     quote_id, price, owner_notes = _parse_owner_quote_reply(text)
     if price is None or price <= 0:
-        lines = ["📋 *Orçamentos aguardando seu valor:*"]
-        for q in pending[:5]:
-            q_serv = " + ".join(q.get("services") or [])
-            lines.append(f"- *#{q['id']}* — {q.get('customer_name') or q['phone']} ({q_serv})")
-        lines.append("\nResponda com o valor (ex.: `150` ou `#1 150 cabelo bem longo`).")
-        await client.send_text(settings.owner_whatsapp_number, "\n".join(lines))
-        return True
+        return False
 
     target_quote = None
     if quote_id is not None:
@@ -562,6 +544,17 @@ async def receive_whatsapp_webhook(request: Request) -> dict[str, str]:
                     )
                     continue
 
+                if _is_owner_phone(phone):
+                    owner_result = studio_agent.handle_owner_message(
+                        phone=phone,
+                        user_text=user_text,
+                        audio_bytes=audio_bytes,
+                        audio_mime_type=audio_mime,
+                    )
+                    if owner_result.get("reply"):
+                        await whatsapp_client.send_text(phone, owner_result["reply"])
+                    continue
+
                 result = studio_agent.handle_message(
                     phone=phone,
                     user_text=user_text,
@@ -654,9 +647,18 @@ async def receive_evolution_webhook(request: Request) -> dict[str, str]:
         )
         return {"status": "unsupported_type"}
 
-    if user_text and _is_owner_phone(phone):
-        if await _handle_owner_quote_reply(user_text, evolution_client):
+    if _is_owner_phone(phone):
+        if user_text and await _handle_owner_quote_reply(user_text, evolution_client):
             return {"status": "owner_quote_replied"}
+        owner_result = studio_agent.handle_owner_message(
+            phone=phone,
+            user_text=user_text,
+            audio_bytes=audio_bytes,
+            audio_mime_type=audio_mime,
+        )
+        if owner_result.get("reply"):
+            await evolution_client.send_text(phone, owner_result["reply"])
+        return {"status": "owner_command_handled"}
 
     result = studio_agent.handle_message(
         phone=phone,
@@ -736,6 +738,12 @@ async def resume_contact(phone: str) -> dict[str, Any]:
 @app.post("/admin/reminders/run", dependencies=[Depends(require_admin_key)])
 async def run_reminders_now() -> dict[str, int]:
     sent = await send_due_reminders(settings, db, whatsapp_client)
+    return {"sent": sent}
+
+
+@app.post("/admin/owner/agenda-now", dependencies=[Depends(require_admin_key)])
+async def send_owner_agenda_now() -> dict[str, bool]:
+    sent = await send_daily_owner_agenda(settings, db, whatsapp_client, calendar=calendar_service)
     return {"sent": sent}
 
 
