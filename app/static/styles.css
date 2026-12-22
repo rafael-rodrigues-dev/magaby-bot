@@ -343,12 +343,8 @@ h3,
 
 .content {
   padding: 24px 28px 40px;
-  max-width: 1360px;
-  width: 100%;
-}
-
-.content:has(#view-agenda.active) {
   max-width: none;
+  width: 100%;
 }
 
 .view {
