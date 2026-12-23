@@ -423,6 +423,10 @@ def test_manual_calendar_events_revenue_in_overview_and_daily_agenda(tmp_path, m
     assert estimate_manual_event_revenue("Júlia - Progressiva sem formol")["price"] == 140.0
     assert estimate_manual_event_revenue("[BLOQUEIO] Médico")["is_service_event"] is False
     assert estimate_manual_event_revenue("Almoço com família")["is_service_event"] is False
+    assert estimate_manual_event_revenue("Pagar Iuri 460,00")["is_service_event"] is False
+    assert estimate_manual_event_revenue("Pagar aluguel R$ 1200,00")["is_service_event"] is False
+    assert estimate_manual_event_revenue("Boleto internet 110,00")["is_service_event"] is False
+    assert estimate_manual_event_revenue("Iuri 460,00")["is_service_event"] is False
 
     # 2. Overview & 08:00 daily agenda sum both bot appointments and manual Google Calendar events
     test_db = Database(str(tmp_path / "manual_rev.db"))

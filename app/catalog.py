@@ -372,14 +372,69 @@ def _normalize_text(value: str) -> str:
     return re.sub(r"\s+", " ", stripped.lower()).strip()
 
 
-def estimate_manual_event_revenue(summary: str, description: str = "") -> dict:
-    """Estimate revenue for a manual Google Calendar event using a hybrid strategy.
+_EXPENSE_KEYWORDS = (
+    "pagar",
+    "pagamento",
+    "pago",
+    "boleto",
+    "fatura",
+    "aluguel",
+    "parcela",
+    "emprestimo",
+    "financiamento",
+    "transferir",
+    "transferencia",
+    "despesa",
+    "gasto",
+    "compra",
+    "comprar",
+    "mercado",
+    "supermercado",
+    "farmacia",
+    "imposto",
+    "das",
+    "mei",
+    "conta de",
+    "contas",
+    "cartao",
+    "divida",
+    "devolver",
+    "reembolso",
+    "depositar",
+    "saque",
+)
 
-    1. Ignores '[BLOQUEIO]' events.
-    2. Extracts explicit BRL price if written (e.g. 'R$ 150', 'R$ 150,50', '150 reais').
-    3. Matches catalog services by name/alias (longest-first, accent-insensitive) to estimate
-       price from the studio catalog when no explicit price is written.
-    4. Personal events with neither explicit price nor catalog service return `is_service_event=False`.
+_EXTRA_BEAUTY_KEYWORDS = (
+    "ret de raiz",
+    "ret raiz",
+    "manutencao",
+    "manut",
+    "cabelo",
+    "unha",
+    "unhas",
+    "corte",
+    "tintura",
+    "coloracao",
+    "luzes",
+    "mechas",
+    "selagem",
+    "alisamento",
+    "cauterizacao",
+    "acidificacao",
+    "sobrancelha",
+    "cilios",
+)
+
+
+def estimate_manual_event_revenue(summary: str, description: str = "") -> dict:
+    """Estimate revenue for a manual Google Calendar event using a safe hybrid strategy.
+
+    1. Ignores '[BLOQUEIO]' events and expense/bill-payment reminders (e.g. 'Pagar Iuri 460,00',
+       'Boleto', 'Aluguel', 'Fatura').
+    2. Requires matching at least one salon/beauty service (from catalog or beauty keywords) so
+       personal reminders with monetary amounts are NEVER counted as studio revenue.
+    3. When a service matches, prefers explicit price written in the event ('R$ 150', '160,00',
+       '150 reais'); otherwise estimates from the matched catalog service(s).
     """
     raw_summary = (summary or "").strip()
     if raw_summary.upper().startswith("[BLOQUEIO]"):
@@ -389,28 +444,14 @@ def estimate_manual_event_revenue(summary: str, description: str = "") -> dict:
     if not combined_raw:
         return {"is_service_event": False, "price": 0.0, "services": [], "source": "none"}
 
-    # 1. Explicit currency value: 'R$ 150', '150 reais', or Brazilian decimal '160,00'
-    explicit_price: float | None = None
-    price_matches = re.findall(
-        r"(?:r\$\s*(\d{1,5}(?:[.,]\d{1,2})?)|\b(\d{1,5}(?:[.,]\d{1,2})?)\s*(?:reais|real)\b|\b(\d{1,5},\d{2})\b)",
-        combined_raw,
-        flags=re.IGNORECASE,
-    )
-    if price_matches:
-        total_explicit = 0.0
-        for g1, g2, g3 in price_matches:
-            num_raw = (g1 or g2 or g3 or "").replace(",", ".")
-            try:
-                parsed = float(num_raw)
-                if parsed > 0:
-                    total_explicit += parsed
-            except ValueError:
-                continue
-        if total_explicit > 0:
-            explicit_price = round(total_explicit, 2)
+    norm_text = _normalize_text(combined_raw)
+
+    # 1. Reject expense / outgoing payment reminders immediately
+    for exp_kw in _EXPENSE_KEYWORDS:
+        if re.search(rf"(?<!\w){re.escape(exp_kw)}(?!\w)", norm_text):
+            return {"is_service_event": False, "price": 0.0, "services": [], "source": "expense"}
 
     # 2. Match catalog services longest-term-first without double-counting overlapping substrings
-    norm_text = _normalize_text(combined_raw)
     term_pairs: list[tuple[str, ServiceItem]] = []
     for item in SERVICES.values():
         candidates = {item.name, *item.aliases}
@@ -431,6 +472,34 @@ def estimate_manual_event_revenue(summary: str, description: str = "") -> dict:
             matched_items.append(item)
             seen_ids.add(item.id)
             working = re.sub(pattern, " ", working)
+
+    has_extra_beauty_kw = any(
+        re.search(rf"(?<!\w){re.escape(kw)}(?!\w)", norm_text) for kw in _EXTRA_BEAUTY_KEYWORDS
+    )
+
+    # Must be a recognized salon/beauty service event to count as revenue
+    if not matched_items and not has_extra_beauty_kw:
+        return {"is_service_event": False, "price": 0.0, "services": [], "source": "none"}
+
+    # 3. Explicit currency value: 'R$ 150', '150 reais', or Brazilian decimal '160,00'
+    explicit_price: float | None = None
+    price_matches = re.findall(
+        r"(?:r\$\s*(\d{1,5}(?:[.,]\d{1,2})?)|\b(\d{1,5}(?:[.,]\d{1,2})?)\s*(?:reais|real)\b|\b(\d{1,5},\d{2})\b)",
+        combined_raw,
+        flags=re.IGNORECASE,
+    )
+    if price_matches:
+        total_explicit = 0.0
+        for g1, g2, g3 in price_matches:
+            num_raw = (g1 or g2 or g3 or "").replace(",", ".")
+            try:
+                parsed = float(num_raw)
+                if parsed > 0:
+                    total_explicit += parsed
+            except ValueError:
+                continue
+        if total_explicit > 0:
+            explicit_price = round(total_explicit, 2)
 
     if explicit_price is not None:
         return {
