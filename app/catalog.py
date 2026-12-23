@@ -1,3 +1,5 @@
+import re
+import unicodedata
 from dataclasses import dataclass
 from datetime import time
 
@@ -363,6 +365,87 @@ def summarize_services(items: list[ServiceItem]) -> dict:
         "total_price_label": format_brl(total_price),
         "requires_photo_quote": requires_photo_quote,
     }
+
+
+def _normalize_text(value: str) -> str:
+    stripped = unicodedata.normalize("NFKD", value or "").encode("ascii", "ignore").decode("ascii")
+    return re.sub(r"\s+", " ", stripped.lower()).strip()
+
+
+def estimate_manual_event_revenue(summary: str, description: str = "") -> dict:
+    """Estimate revenue for a manual Google Calendar event using a hybrid strategy.
+
+    1. Ignores '[BLOQUEIO]' events.
+    2. Extracts explicit BRL price if written (e.g. 'R$ 150', 'R$ 150,50', '150 reais').
+    3. Matches catalog services by name/alias (longest-first, accent-insensitive) to estimate
+       price from the studio catalog when no explicit price is written.
+    4. Personal events with neither explicit price nor catalog service return `is_service_event=False`.
+    """
+    raw_summary = (summary or "").strip()
+    if raw_summary.upper().startswith("[BLOQUEIO]"):
+        return {"is_service_event": False, "price": 0.0, "services": [], "source": "block"}
+
+    combined_raw = f"{raw_summary}\n{description or ''}".strip()
+    if not combined_raw:
+        return {"is_service_event": False, "price": 0.0, "services": [], "source": "none"}
+
+    # 1. Explicit currency value (requires R$ or 'reais'/'real' to avoid matching times/phones)
+    explicit_price: float | None = None
+    price_match = re.search(
+        r"(?:r\$\s*(\d{1,5}(?:[.,]\d{1,2})?)|\b(\d{1,5}(?:[.,]\d{1,2})?)\s*(?:reais|real)\b)",
+        combined_raw,
+        flags=re.IGNORECASE,
+    )
+    if price_match:
+        num_raw = (price_match.group(1) or price_match.group(2) or "").replace(",", ".")
+        try:
+            parsed = float(num_raw)
+            if parsed > 0:
+                explicit_price = round(parsed, 2)
+        except ValueError:
+            explicit_price = None
+
+    # 2. Match catalog services longest-term-first without double-counting overlapping substrings
+    norm_text = _normalize_text(combined_raw)
+    term_pairs: list[tuple[str, ServiceItem]] = []
+    for item in SERVICES.values():
+        candidates = {item.name, *item.aliases}
+        for raw_term in candidates:
+            norm_term = _normalize_text(raw_term)
+            if len(norm_term) >= 3:
+                term_pairs.append((norm_term, item))
+    term_pairs.sort(key=lambda pair: len(pair[0]), reverse=True)
+
+    working = norm_text
+    matched_items: list[ServiceItem] = []
+    seen_ids: set[str] = set()
+    for term, item in term_pairs:
+        if item.id in seen_ids:
+            continue
+        pattern = rf"(?<!\w){re.escape(term)}(?!\w)"
+        if re.search(pattern, working):
+            matched_items.append(item)
+            seen_ids.add(item.id)
+            working = re.sub(pattern, " ", working)
+
+    if explicit_price is not None:
+        return {
+            "is_service_event": True,
+            "price": explicit_price,
+            "services": [i.name for i in matched_items],
+            "source": "explicit",
+        }
+
+    if matched_items:
+        estimated = round(sum(float(i.price_brl) for i in matched_items), 2)
+        return {
+            "is_service_event": True,
+            "price": estimated,
+            "services": [i.name for i in matched_items],
+            "source": "catalog",
+        }
+
+    return {"is_service_event": False, "price": 0.0, "services": [], "source": "none"}
 
 
 def catalog_for_prompt() -> str:

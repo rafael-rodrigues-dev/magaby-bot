@@ -409,3 +409,75 @@ def test_daily_owner_agenda_and_owner_security(tmp_path, monkeypatch):
     denied = main.studio_agent.handle_owner_message("5511988887777", "Bloqueia minha agenda amanhã")
     assert denied["authorized"] is False
     assert "autorizado" in denied["reply"].lower()
+
+
+def test_manual_calendar_events_revenue_in_overview_and_daily_agenda(tmp_path, monkeypatch):
+    from app.catalog import estimate_manual_event_revenue
+    from app.services.scheduler import build_daily_owner_agenda_message
+
+    # 1. Hybrid parser unit checks
+    assert estimate_manual_event_revenue("Ana - Progressiva R$ 220,00")["price"] == 220.0
+    assert estimate_manual_event_revenue("Carla - Escova + Hidratação")["price"] == 115.0
+    assert estimate_manual_event_revenue("Júlia - Progressiva sem formol")["price"] == 140.0
+    assert estimate_manual_event_revenue("[BLOQUEIO] Médico")["is_service_event"] is False
+    assert estimate_manual_event_revenue("Almoço com família")["is_service_event"] is False
+
+    # 2. Overview & 08:00 daily agenda sum both bot appointments and manual Google Calendar events
+    test_db = Database(str(tmp_path / "manual_rev.db"))
+    monkeypatch.setattr(main, "db", test_db)
+    monkeypatch.setattr(main.calendar_service, "mock", True)
+
+    today = datetime.now(TZ).date()
+    t1_start = datetime(today.year, today.month, today.day, 9, 0, tzinfo=TZ)
+    t1_end = datetime(today.year, today.month, today.day, 10, 0, tzinfo=TZ)
+    test_db.save_appointment(
+        calendar_event_id="bot_evt_1",
+        phone="5511999990001",
+        customer_name="Cliente Bot",
+        services=["Hidratação"],
+        total_minutes=60,
+        total_price=75.0,
+        start_iso=t1_start.isoformat(),
+        end_iso=t1_end.isoformat(),
+    )
+
+    fake_manual_events = [
+        {
+            "id": "manual_1",
+            "summary": "Ana - Progressiva R$ 200",
+            "description": "",
+            "start_iso": datetime(today.year, today.month, today.day, 14, 0, tzinfo=TZ).isoformat(),
+            "end_iso": datetime(today.year, today.month, today.day, 17, 0, tzinfo=TZ).isoformat(),
+        },
+        {
+            "id": "manual_2",
+            "summary": "Paula - Fibra de Vidro",
+            "description": "",
+            "start_iso": datetime(today.year, today.month, today.day, 17, 30, tzinfo=TZ).isoformat(),
+            "end_iso": datetime(today.year, today.month, today.day, 19, 30, tzinfo=TZ).isoformat(),
+        },
+        {
+            "id": "personal_1",
+            "summary": "Dentista",
+            "description": "",
+            "start_iso": datetime(today.year, today.month, today.day, 12, 0, tzinfo=TZ).isoformat(),
+            "end_iso": datetime(today.year, today.month, today.day, 13, 0, tzinfo=TZ).isoformat(),
+        },
+    ]
+    monkeypatch.setattr(main.calendar_service, "list_events", lambda _s, _e: fake_manual_events)
+
+    client = TestClient(main.app)
+    headers = {"x-api-key": main.settings.admin_api_key}
+    ov = client.get("/admin/overview", headers=headers)
+    assert ov.status_code == 200
+    stats = ov.json()["stats"]
+    # 75 (bot) + 200 (manual explicit) + 130 (manual catalog Fibra de Vidro) = 405.00; Dentista ignored
+    assert stats["today_appointments"] == 3
+    assert stats["confirmed_appointments"] == 3
+    assert stats["projected_revenue"] == 405.0
+
+    msg = build_daily_owner_agenda_message(main.settings, test_db, calendar=main.calendar_service, target_date=today)
+    assert "R$ 405,00" in msg
+    assert "3 atendimento(s)" in msg
+    assert "Ana - Progressiva R$ 200 (R$ 200,00)" in msg
+    assert "Paula - Fibra de Vidro (R$ 130,00)" in msg

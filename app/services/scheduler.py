@@ -6,7 +6,7 @@ from typing import Any
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 
-from app.catalog import STUDIO_INFO, format_brl
+from app.catalog import STUDIO_INFO, estimate_manual_event_revenue, format_brl
 from app.config import Settings
 from app.database import Database
 from app.services.whatsapp import WhatsAppClient
@@ -114,8 +114,18 @@ def build_daily_owner_agenda_message(
             except (KeyError, ValueError):
                 continue
             summary = str(ev.get("summary") or "Compromisso").strip()
-            prefix = "🔒 " if summary.upper().startswith("[BLOQUEIO]") else "📌 "
-            line = f"• *{start_dt.strftime('%H:%M')}–{end_dt.strftime('%H:%M')}* — {prefix}{summary}"
+            description = str(ev.get("description") or "").strip()
+            if summary.upper().startswith("[BLOQUEIO]"):
+                line = f"• *{start_dt.strftime('%H:%M')}–{end_dt.strftime('%H:%M')}* — 🔒 {summary}"
+            else:
+                est = estimate_manual_event_revenue(summary, description)
+                if est["is_service_event"]:
+                    appt_count += 1
+                    price = float(est["price"])
+                    total_revenue += price
+                    line = f"• *{start_dt.strftime('%H:%M')}–{end_dt.strftime('%H:%M')}* — 📌 {summary} ({format_brl(price)})"
+                else:
+                    line = f"• *{start_dt.strftime('%H:%M')}–{end_dt.strftime('%H:%M')}* — 📌 {summary}"
             items.append((start_dt, line))
 
     items.sort(key=lambda pair: pair[0])

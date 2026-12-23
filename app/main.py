@@ -18,6 +18,7 @@ from app.catalog import (
     STUDIO_INFO,
     apply_service_item,
     apply_studio_info,
+    estimate_manual_event_revenue,
     format_brl,
     remove_service_item,
     resolve_services,
@@ -750,12 +751,56 @@ async def send_owner_agenda_now() -> dict[str, bool]:
 @app.get("/admin/overview", dependencies=[Depends(require_admin_key)])
 async def admin_overview() -> dict[str, Any]:
     now_local = datetime.now(settings.tz)
-    stats = db.get_dashboard_stats(today_prefix=now_local.strftime("%Y-%m-%d"))
-    upcoming = [
-        appt
-        for appt in db.list_appointments(status="confirmed", limit=100)
-        if appt["start_iso"] >= (now_local - timedelta(hours=4)).isoformat()
-    ]
+    today_prefix = now_local.strftime("%Y-%m-%d")
+    stats = db.get_dashboard_stats(today_prefix=today_prefix)
+
+    confirmed_appts = db.list_appointments(status="confirmed", limit=300)
+    seen_event_ids = {str(a.get("calendar_event_id") or "") for a in confirmed_appts}
+    upcoming_cutoff = (now_local - timedelta(hours=4)).isoformat()
+    upcoming = [appt for appt in confirmed_appts if appt["start_iso"] >= upcoming_cutoff]
+
+    # Include manual Google Calendar service events (from start of current month through +45 days)
+    month_start = now_local.date().replace(day=1)
+    range_end = now_local.date() + timedelta(days=45)
+    manual_today = 0
+    manual_confirmed = 0
+    manual_revenue = 0.0
+    try:
+        cal_events = calendar_service.list_events(month_start, range_end)
+    except Exception:
+        logger.exception("Erro ao ler eventos manuais do Google Agenda para o overview")
+        cal_events = []
+
+    for ev in cal_events:
+        ev_id = str(ev.get("id") or "")
+        if ev_id and ev_id in seen_event_ids:
+            continue
+        est = estimate_manual_event_revenue(ev.get("summary", ""), ev.get("description", ""))
+        if not est["is_service_event"]:
+            continue
+        manual_confirmed += 1
+        manual_revenue += float(est["price"])
+        ev_start_iso = str(ev.get("start_iso") or "")
+        if ev_start_iso.startswith(today_prefix):
+            manual_today += 1
+        if ev_start_iso >= upcoming_cutoff:
+            upcoming.append(
+                {
+                    "calendar_event_id": ev_id,
+                    "phone": "",
+                    "customer_name": ev.get("summary") or "Agendamento manual",
+                    "services": est["services"] or ["Agendamento manual"],
+                    "total_price": est["price"],
+                    "start_iso": ev_start_iso,
+                    "end_iso": str(ev.get("end_iso") or ev_start_iso),
+                    "status": "confirmed",
+                    "source": "google_calendar",
+                }
+            )
+
+    stats["today_appointments"] = int(stats["today_appointments"]) + manual_today
+    stats["confirmed_appointments"] = int(stats["confirmed_appointments"]) + manual_confirmed
+    stats["projected_revenue"] = round(float(stats["projected_revenue"]) + manual_revenue, 2)
     upcoming.sort(key=lambda x: x["start_iso"])
 
     return {
