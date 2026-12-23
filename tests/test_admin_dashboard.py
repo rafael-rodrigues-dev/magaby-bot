@@ -433,6 +433,15 @@ def test_manual_calendar_events_revenue_in_overview_and_daily_agenda(tmp_path, m
     assert estimate_manual_event_revenue("Pagar aluguel R$ 1200,00")["is_service_event"] is False
     assert estimate_manual_event_revenue("Boleto internet 110,00")["is_service_event"] is False
     assert estimate_manual_event_revenue("Iuri 460,00")["is_service_event"] is False
+    # Real-world edge cases: explicit total, discount 'ficou'/'de X por Y', 1-decimal typo, no-show, package 2/3 & 3/3
+    assert estimate_manual_event_revenue("Paloma botox 110,00 + corte 30,00 (total 140,00)")["price"] == 140.0
+    assert estimate_manual_event_revenue('Luana 280,00 progressiva (230,00) + Corte (50,00) Dei desconto, ficou 250,00')["price"] == 250.0
+    assert estimate_manual_event_revenue("Tia Patricia progressiva (dei desconto de 130,00 por 100,00)")["price"] == 100.0
+    assert estimate_manual_event_revenue("Flávia progressiva raiz 120,0")["price"] == 120.0
+    assert estimate_manual_event_revenue("Aninha cronograma 1/3 170,00 ( Não veio)")["is_service_event"] is False
+    assert estimate_manual_event_revenue("Flávia retoque de raiz e cronograma 3/3")["price"] == 70.0
+    assert estimate_manual_event_revenue("Ana cronograma 3/3")["price"] == 0.0
+    assert estimate_manual_event_revenue("Dani Melo cronograma 3/3 56,66")["price"] == 56.66
 
     # 2. Overview & 08:00 daily agenda sum both bot appointments and manual Google Calendar events
     test_db = Database(str(tmp_path / "manual_rev.db"))

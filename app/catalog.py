@@ -372,6 +372,20 @@ def _normalize_text(value: str) -> str:
     return re.sub(r"\s+", " ", stripped.lower()).strip()
 
 
+_CANCELLED_OR_NOSHOW_KEYWORDS = (
+    "nao veio",
+    "faltou",
+    "desmarcou",
+    "cancelou",
+    "cancelado",
+    "cancelada",
+    "remarcou",
+    "remarcado",
+    "remarcada",
+    "adiou",
+    "nao compareceu",
+)
+
 _EXPENSE_KEYWORDS = (
     "pagar",
     "pagamento",
@@ -426,15 +440,30 @@ _EXTRA_BEAUTY_KEYWORDS = (
 )
 
 
+def _parse_brl_number(raw: str) -> float | None:
+    try:
+        val = float((raw or "").replace(",", "."))
+        return round(val, 2) if val > 0 else None
+    except ValueError:
+        return None
+
+
 def estimate_manual_event_revenue(summary: str, description: str = "") -> dict:
     """Estimate revenue for a manual Google Calendar event using a safe hybrid strategy.
 
-    1. Ignores '[BLOQUEIO]' events and expense/bill-payment reminders (e.g. 'Pagar Iuri 460,00',
-       'Boleto', 'Aluguel', 'Fatura').
+    1. Ignores '[BLOQUEIO]', no-show/cancelled events ('Não veio', 'Desmarcou', 'Cancelou'),
+       and expense/bill-payment reminders ('Pagar ...', 'Boleto', 'Aluguel', 'Fatura').
     2. Requires matching at least one salon/beauty service (from catalog or beauty keywords) so
        personal reminders with monetary amounts are NEVER counted as studio revenue.
-    3. When a service matches, prefers explicit price written in the event ('R$ 150', '160,00',
-       '150 reais'); otherwise estimates from the matched catalog service(s).
+    3. Explicit final-price precedence:
+       - 'ficou <valor>' (discounted final price)
+       - 'total <valor>' (explicit total of multiple items)
+       - 'de <X> por <Y>' (discount from X to Y -> uses Y)
+       - Otherwise parses all explicit values ('R$ X', 'X reais', '120,0', '160,00'), avoiding
+         double-counting when the largest value already equals the sum of the sub-items.
+    4. When no explicit price is written, estimates from matched catalog services, treating
+       follow-up package sessions like 'cronograma 2/3', '3/3', '2/2' as already paid (R$ 0
+       for the package portion).
     """
     raw_summary = (summary or "").strip()
     if raw_summary.upper().startswith("[BLOQUEIO]"):
@@ -446,7 +475,11 @@ def estimate_manual_event_revenue(summary: str, description: str = "") -> dict:
 
     norm_text = _normalize_text(combined_raw)
 
-    # 1. Reject expense / outgoing payment reminders immediately
+    # 1. Reject no-show / cancelled events and expense / outgoing payment reminders immediately
+    for cancel_kw in _CANCELLED_OR_NOSHOW_KEYWORDS:
+        if re.search(rf"(?<!\w){re.escape(cancel_kw)}(?!\w)", norm_text):
+            return {"is_service_event": False, "price": 0.0, "services": [], "source": "cancelled"}
+
     for exp_kw in _EXPENSE_KEYWORDS:
         if re.search(rf"(?<!\w){re.escape(exp_kw)}(?!\w)", norm_text):
             return {"is_service_event": False, "price": 0.0, "services": [], "source": "expense"}
@@ -481,25 +514,54 @@ def estimate_manual_event_revenue(summary: str, description: str = "") -> dict:
     if not matched_items and not has_extra_beauty_kw:
         return {"is_service_event": False, "price": 0.0, "services": [], "source": "none"}
 
-    # 3. Explicit currency value: 'R$ 150', '150 reais', or Brazilian decimal '160,00'
+    # 3. Explicit final-price overrides (highest accuracy for discounts & explicit totals)
     explicit_price: float | None = None
-    price_matches = re.findall(
-        r"(?:r\$\s*(\d{1,5}(?:[.,]\d{1,2})?)|\b(\d{1,5}(?:[.,]\d{1,2})?)\s*(?:reais|real)\b|\b(\d{1,5},\d{2})\b)",
-        combined_raw,
-        flags=re.IGNORECASE,
+
+    ficou_matches = re.findall(
+        r"\bficou\s*(?:em|por|a)?\s*(?:r\$\s*)?(\d{1,5}(?:[.,]\d{1,2})?)\b",
+        norm_text,
     )
-    if price_matches:
-        total_explicit = 0.0
+    if ficou_matches:
+        explicit_price = _parse_brl_number(ficou_matches[-1])
+
+    if explicit_price is None:
+        total_matches = re.findall(
+            r"\btotal\s*(?:de|:|=)?\s*(?:r\$\s*)?(\d{1,5}(?:[.,]\d{1,2})?)\b",
+            norm_text,
+        )
+        if total_matches:
+            explicit_price = _parse_brl_number(total_matches[-1])
+
+    if explicit_price is None:
+        discount_matches = re.findall(
+            r"\bde\s*(?:r\$\s*)?\d{1,5}(?:[.,]\d{1,2})?\s*por\s*(?:r\$\s*)?(\d{1,5}(?:[.,]\d{1,2})?)\b",
+            norm_text,
+        )
+        if discount_matches:
+            explicit_price = _parse_brl_number(discount_matches[-1])
+
+    # 4. General explicit monetary values ('R$ 150', '150 reais', '160,00', '120,0')
+    if explicit_price is None:
+        price_matches = re.findall(
+            r"(?:r\$\s*(\d{1,5}(?:[.,]\d{1,2})?)|\b(\d{1,5}(?:[.,]\d{1,2})?)\s*(?:reais|real)\b|\b(\d{1,5},\d{1,2})\b)",
+            combined_raw,
+            flags=re.IGNORECASE,
+        )
+        values: list[float] = []
         for g1, g2, g3 in price_matches:
-            num_raw = (g1 or g2 or g3 or "").replace(",", ".")
-            try:
-                parsed = float(num_raw)
-                if parsed > 0:
-                    total_explicit += parsed
-            except ValueError:
-                continue
-        if total_explicit > 0:
-            explicit_price = round(total_explicit, 2)
+            parsed = _parse_brl_number(g1 or g2 or g3 or "")
+            if parsed is not None:
+                values.append(parsed)
+        if values:
+            if len(values) >= 3:
+                largest = max(values)
+                others_sum = round(sum(values) - largest, 2)
+                if abs(largest - others_sum) < 0.05:
+                    explicit_price = largest
+                else:
+                    explicit_price = round(sum(values), 2)
+            else:
+                explicit_price = round(sum(values), 2)
 
     if explicit_price is not None:
         return {
@@ -510,7 +572,13 @@ def estimate_manual_event_revenue(summary: str, description: str = "") -> dict:
         }
 
     if matched_items:
-        estimated = round(sum(float(i.price_brl) for i in matched_items), 2)
+        # Follow-up package sessions (e.g. 'cronograma 2/3', '3/3', '2/2') without an explicit price
+        # were already paid on session 1, so do not re-charge the full package price.
+        is_followup_session = bool(re.search(r"\b([2-9])\s*/\s*([2-9])\b", norm_text))
+        billable_items = [
+            i for i in matched_items if not (is_followup_session and i.id == "cronograma_capilar")
+        ]
+        estimated = round(sum(float(i.price_brl) for i in billable_items), 2)
         return {
             "is_service_event": True,
             "price": estimated,
