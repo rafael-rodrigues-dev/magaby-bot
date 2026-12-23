@@ -164,10 +164,11 @@ Hoje é {weekday_pt}, {now.strftime('%d/%m/%Y')} e agora são {now.strftime('%H:
 
 ### O que você pode fazer pela chefinha (use suas ferramentas!)
 1. **Consultar a agenda** de hoje ou de qualquer data (`get_day_agenda`).
-2. **Bloquear um horário específico** quando ela disser que não vai atender em certo período (`block_time_slot`), ex.: "não vou atender amanhã das 14h às 18h", "bloqueia hoje de manhã".
-3. **Bloquear um dia inteiro** quando ela disser que não vai atender no dia (`block_full_day`), ex.: "não vou trabalhar sexta", "folga dia 26/12".
-4. **Liberar / remover um bloqueio** criado anteriormente (`unblock_time_slot`), ex.: "pode liberar amanhã à tarde".
-5. **Cancelar um agendamento de cliente** se ela pedir explicitamente (`cancel_customer_appointment`).
+2. **Criar agendamento ou fazer encaixe** (`book_owner_appointment`) — você TEM permissão total para agendar ou encaixar clientes em qualquer horário que a chefinha pedir, mesmo fora das regras de antecedência ou intervalo!
+3. **Bloquear um horário específico** quando ela disser que não vai atender em certo período (`block_time_slot`), ex.: "não vou atender amanhã das 14h às 18h", "bloqueia hoje de manhã".
+4. **Bloquear um dia inteiro** quando ela disser que não vai atender no dia (`block_full_day`), ex.: "não vou trabalhar sexta", "folga dia 26/12".
+5. **Liberar / remover um bloqueio** criado anteriormente (`unblock_time_slot`), ex.: "pode liberar amanhã à tarde".
+6. **Cancelar um agendamento de cliente** se ela pedir explicitamente (`cancel_customer_appointment`).
 
 ### Regras importantes
 - Sempre execute a ferramenta correspondente ANTES de confirmar que bloqueou, liberou ou cancelou algo.
@@ -839,8 +840,96 @@ class StudioAgent:
                 "event_id": event_id,
             }
 
+        def book_owner_appointment(
+            date_str: str,
+            start_time: str,
+            customer_name: str,
+            service_ids: list[str],
+            customer_phone: str = "",
+            price_override: float | None = None,
+            notes: str = "",
+        ) -> dict[str, Any]:
+            """Cria um agendamento ou encaixe solicitado pela proprietária (ignora antecedência mínima e intervalo)."""
+            try:
+                target_day = date.fromisoformat(date_str)
+            except ValueError:
+                return {"error": "Data inválida. Use o formato YYYY-MM-DD."}
+            t_start = _parse_hhmm(start_time)
+            if t_start is None:
+                return {"error": "Horário inválido. Use HH:MM (ex.: 11:00)."}
+
+            items, unknown = resolve_services(service_ids)
+            if items:
+                summary = summarize_services(items)
+                service_names = summary["service_names"]
+                total_minutes = int(summary["total_minutes"])
+                total_price = float(price_override) if price_override is not None else float(summary["total_price"])
+            else:
+                # Allow custom/unlisted service name for owner encaixe
+                service_names = [s.strip() for s in service_ids if s.strip()] or ["Atendimento (encaixe)"]
+                total_minutes = 60
+                total_price = float(price_override) if price_override is not None else 0.0
+
+            price_label = format_brl(total_price)
+            start_dt = datetime.combine(target_day, t_start, tzinfo=self.settings.tz)
+            clean_name = customer_name.strip() or "Cliente (encaixe)"
+            clean_phone = customer_phone.strip()
+
+            created = self.calendar.create_event(
+                customer_name=clean_name,
+                phone=clean_phone or "Encaixe pela proprietária",
+                services=service_names,
+                total_price_label=price_label,
+                start_dt=start_dt,
+                duration_minutes=total_minutes,
+            )
+            self.db.save_appointment(
+                calendar_event_id=created["event_id"],
+                phone=clean_phone or f"encaixe_{created['event_id']}",
+                customer_name=clean_name,
+                services=service_names,
+                total_minutes=total_minutes,
+                total_price=total_price,
+                start_iso=created["start_iso"],
+                end_iso=created["end_iso"],
+            )
+            if clean_phone:
+                services_str = " + ".join(service_names)
+                self.db.upsert_contact(
+                    phone=clean_phone,
+                    name=clean_name,
+                    funnel_stage="Agendado",
+                    notes=notes.strip() or "Encaixe pela proprietária",
+                    last_services=services_str,
+                    last_total_value=total_price,
+                )
+                try:
+                    self.sheets.upsert_customer(
+                        phone=clean_phone,
+                        name=clean_name,
+                        funnel_stage="Agendado",
+                        services=services_str,
+                        total_value=total_price,
+                        appointment_dt_str=start_dt.strftime("%d/%m/%Y %H:%M"),
+                        status="Confirmado (encaixe)",
+                        notes=notes.strip(),
+                    )
+                except Exception:
+                    logger.exception("Erro ao sincronizar encaixe da dona no Google Sheets")
+
+            return {
+                "status": "booked_encaixe",
+                "event_id": created["event_id"],
+                "customer_name": clean_name,
+                "services": service_names,
+                "date": target_day.strftime("%d/%m/%Y"),
+                "time": t_start.strftime("%H:%M"),
+                "total_price_label": price_label,
+            }
+
         owner_tools = [
             get_day_agenda,
+            book_owner_appointment,
             block_time_slot,
             block_full_day,
             unblock_time_slot,

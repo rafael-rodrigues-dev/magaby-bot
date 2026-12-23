@@ -410,6 +410,12 @@ def test_daily_owner_agenda_and_owner_security(tmp_path, monkeypatch):
     assert denied["authorized"] is False
     assert "autorizado" in denied["reply"].lower()
 
+    # 5. Owner prompt explicitly grants encaixe/booking permission
+    from app.services.agent import build_owner_system_prompt
+    owner_prompt = build_owner_system_prompt(datetime.now(TZ), "5512981944949")
+    assert "book_owner_appointment" in owner_prompt
+    assert "encaixe" in owner_prompt.lower()
+
 
 def test_manual_calendar_events_revenue_in_overview_and_daily_agenda(tmp_path, monkeypatch):
     from app.catalog import estimate_manual_event_revenue

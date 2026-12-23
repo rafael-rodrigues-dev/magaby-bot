@@ -111,6 +111,16 @@ class GoogleCalendarService:
                 continue
             if exclude_event_id and item.get("id") == exclude_event_id:
                 continue
+            # Respect Google Calendar's "Free / Disponível" flag
+            if item.get("transparency") == "transparent":
+                continue
+            # All-day banners (e.g. "Férias Mayara", "Aniversário") should not block the entire day
+            # unless explicitly marked as a studio block/closure
+            if "date" in item.get("start", {}) and "dateTime" not in item.get("start", {}):
+                summary_low = str(item.get("summary") or "").strip().lower()
+                blocking_markers = ("[bloqueio]", "folga", "fechado", "não atendo", "nao atendo", "sem atendimento")
+                if not any(m in summary_low for m in blocking_markers):
+                    continue
             start_dt = self._parse_event_dt(item["start"])
             end_dt = self._parse_event_dt(item["end"])
             intervals.append((start_dt, end_dt))
