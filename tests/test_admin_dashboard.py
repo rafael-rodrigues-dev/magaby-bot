@@ -490,6 +490,23 @@ def test_manual_calendar_events_revenue_in_overview_and_daily_agenda(tmp_path, m
     assert stats["confirmed_appointments"] == 3
     assert stats["projected_revenue"] == 405.0
 
+    # Analytics payload (Spike 2 weekdays + Spike 3 weekly + goal)
+    analytics = payload["analytics"]
+    assert len(analytics["weekdays"]) >= 6
+    assert sum(d["count"] for d in analytics["weekdays"]) == 3
+    assert round(sum(d["revenue"] for d in analytics["weekdays"]), 2) == 405.0
+    assert len(analytics["weekly"]) == 4
+    assert round(sum(w["revenue"] for w in analytics["weekly"]), 2) == 405.0
+    assert analytics["avg_ticket"] == 135.0
+    assert analytics["monthly_goal_brl"] == 8000.0
+
+    # Updating monthly goal persists in SQLite
+    goal_res = client.patch("/admin/overview/goal", headers=headers, json={"monthly_goal_brl": 10000})
+    assert goal_res.status_code == 200
+    assert goal_res.json()["monthly_goal_brl"] == 10000.0
+    ov2 = client.get("/admin/overview", headers=headers)
+    assert ov2.json()["analytics"]["monthly_goal_brl"] == 10000.0
+
     # Custom date filter excluding today returns 0 for that empty range
     empty_day = (today + timedelta(days=20)).isoformat()
     ov_empty = client.get(f"/admin/overview?start={empty_day}&end={empty_day}", headers=headers)

@@ -42,6 +42,7 @@ const state = {
   deferredInstallPrompt: null,
   overviewStart: '',
   overviewEnd: '',
+  weekdayMetric: 'count',
 };
 
 const VIEW_META = {
@@ -284,9 +285,135 @@ function formatShortBrDate(isoDate) {
   return `${d}/${m}`;
 }
 
+function formatCompactMoney(value) {
+  const num = Number(value || 0);
+  if (num >= 1000) {
+    return `R$ ${Math.round(num).toLocaleString('pt-BR')}`;
+  }
+  return `R$ ${Math.round(num)}`;
+}
+
+function renderOverviewAnalytics() {
+  if (!state.overview) return;
+  const { stats, analytics } = state.overview;
+  const weekdays = analytics?.weekdays || [];
+  const weekly = analytics?.weekly || [];
+  const avgTicket = Number(analytics?.avg_ticket || 0);
+  const goalBrl = Number(analytics?.monthly_goal_brl || 8000);
+  const totalRevenue = Number(stats?.projected_revenue || 0);
+
+  // --- Spike 2: Movimento por Dia da Semana ---
+  const metric = state.weekdayMetric === 'revenue' ? 'revenue' : 'count';
+  document.querySelectorAll('[data-weekday-mode]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.weekdayMode === metric);
+  });
+
+  const wdChart = $('overview-weekday-chart');
+  const wdInsights = $('overview-weekday-insights');
+  if (wdChart) {
+    wdChart.style.setProperty('--vbar-cols', String(Math.max(1, weekdays.length)));
+    const maxVal = Math.max(1, ...weekdays.map((d) => Number(d[metric] || 0)));
+    const hasAny = weekdays.some((d) => Number(d[metric] || 0) > 0);
+
+    wdChart.innerHTML = weekdays
+      .map((d) => {
+        const val = Number(d[metric] || 0);
+        const hPct = val > 0 ? Math.max(14, Math.round((val / maxVal) * 100)) : 0;
+        const isPeak = hasAny && val === maxVal;
+        const valText = metric === 'count' ? String(d.count) : formatCompactMoney(d.revenue);
+        const tip = `${d.full_label}: ${d.count} atendimento(s) · ${formatMoney(d.revenue)}`;
+        return `
+          <div class="vbar-col" title="${escapeHtml(tip)}">
+            <span class="vbar-val ${isPeak ? 'is-peak' : ''}">${escapeHtml(valText)}</span>
+            <div class="vbar-track">
+              <div class="vbar-bar ${isPeak ? 'is-peak' : ''} ${val === 0 ? 'is-empty' : ''}" style="height:${val > 0 ? `${hPct}%` : '4px'}"></div>
+            </div>
+            <span class="vbar-label">${escapeHtml(d.label)}</span>
+          </div>`;
+      })
+      .join('');
+
+    if (wdInsights) {
+      if (!hasAny) {
+        wdInsights.innerHTML = '<span class="muted-sm">Sem atendimentos registrados neste período.</span>';
+      } else {
+        const sortedDesc = [...weekdays].sort((a, b) => b.count - a.count || b.revenue - a.revenue);
+        const best = sortedDesc[0];
+        const workdays = weekdays.filter((d) => d.weekday <= 5);
+        const quietest = [...workdays].sort((a, b) => a.count - b.count || a.revenue - b.revenue)[0];
+        wdInsights.innerHTML = `
+          <span>Mais forte: <strong>${escapeHtml(best.full_label)}</strong> (${best.count} atend. · ${formatMoney(best.revenue)})</span>
+          ${quietest && quietest.weekday !== best.weekday ? `<span>Oportunidade: <strong class="insight-warn">${escapeHtml(quietest.full_label)}</strong> (${quietest.count} atend.)</span>` : ''}`;
+      }
+    }
+  }
+
+  // --- Spike 3: Evolução do Faturamento por Semana + Meta ---
+  const goalSelect = $('overview-goal-select');
+  if (goalSelect) {
+    const goalKey = String(Math.round(goalBrl));
+    if (![...goalSelect.options].some((o) => o.value === goalKey)) {
+      const opt = document.createElement('option');
+      opt.value = goalKey;
+      opt.textContent = formatMoney(goalBrl);
+      goalSelect.appendChild(opt);
+    }
+    goalSelect.value = goalKey;
+  }
+
+  const pctGoal = goalBrl > 0 ? Math.round((totalRevenue / goalBrl) * 100) : 0;
+  const clampedPct = Math.min(100, Math.max(0, pctGoal));
+  const goalLabelEl = $('overview-goal-label');
+  const goalFillEl = $('overview-goal-fill');
+  if (goalLabelEl) {
+    goalLabelEl.textContent = `${pctGoal}% (${formatMoney(totalRevenue)} / ${formatMoney(goalBrl)})`;
+  }
+  if (goalFillEl) {
+    goalFillEl.style.width = `${clampedPct}%`;
+    goalFillEl.classList.toggle('is-reached', pctGoal >= 100);
+  }
+
+  const wkChart = $('overview-weekly-chart');
+  const wkInsights = $('overview-weekly-insights');
+  if (wkChart) {
+    wkChart.style.setProperty('--vbar-cols', String(Math.max(1, weekly.length)));
+    const maxRev = Math.max(1, ...weekly.map((w) => Number(w.revenue || 0)));
+    const hasAnyRev = weekly.some((w) => Number(w.revenue || 0) > 0);
+
+    wkChart.innerHTML = weekly
+      .map((w) => {
+        const rev = Number(w.revenue || 0);
+        const hPct = rev > 0 ? Math.max(14, Math.round((rev / maxRev) * 100)) : 0;
+        const isPeak = hasAnyRev && rev === maxRev;
+        const tip = `${w.label} (${w.range}): ${w.count} atendimento(s) · ${formatMoney(rev)}`;
+        return `
+          <div class="vbar-col" title="${escapeHtml(tip)}">
+            <span class="vbar-val ${isPeak ? 'is-peak' : ''}">${escapeHtml(formatCompactMoney(rev))}</span>
+            <div class="vbar-track">
+              <div class="vbar-bar vbar-bar-wide ${isPeak ? 'is-peak' : ''} ${rev === 0 ? 'is-empty' : ''}" style="height:${rev > 0 ? `${hPct}%` : '4px'}"></div>
+            </div>
+            <span class="vbar-label">${escapeHtml(w.label)}</span>
+            <span class="vbar-sub">${escapeHtml(w.range)}</span>
+          </div>`;
+      })
+      .join('');
+
+    if (wkInsights) {
+      if (!hasAnyRev) {
+        wkInsights.innerHTML = '<span class="muted-sm">Sem faturamento registrado neste período.</span>';
+      } else {
+        const bestW = [...weekly].sort((a, b) => b.revenue - a.revenue)[0];
+        wkInsights.innerHTML = `
+          <span>Melhor período: <strong>${escapeHtml(bestW.label)}</strong> (${escapeHtml(bestW.range)} · ${formatMoney(bestW.revenue)})</span>
+          <span>Ticket médio: <strong>${formatMoney(avgTicket)}</strong></span>`;
+      }
+    }
+  }
+}
+
 function renderOverview() {
   if (!state.overview) return;
-  const { stats, upcoming_appointments: upcoming, integrations, catalog, period } = state.overview;
+  const { stats, upcoming_appointments: upcoming, integrations, period } = state.overview;
 
   $('kpi-today').textContent = stats.today_appointments;
   $('kpi-confirmed').textContent = stats.confirmed_appointments;
@@ -327,19 +454,7 @@ function renderOverview() {
       .join('');
   }
 
-  const maxCount = Math.max(1, ...Object.values(stats.funnel_counts || { a: 1 }));
-  $('overview-funnel').innerHTML = (catalog.funnel_stages || [])
-    .map((stage) => {
-      const count = stats.funnel_counts?.[stage] || 0;
-      const pct = Math.round((count / maxCount) * 100);
-      return `
-        <div class="funnel-row">
-          <span>${escapeHtml(stage)}</span>
-          <div class="funnel-track"><div class="funnel-fill" style="width:${pct}%"></div></div>
-          <strong>${count}</strong>
-        </div>`;
-    })
-    .join('');
+  renderOverviewAnalytics();
 
   const tiles = [
     {
@@ -1438,6 +1553,31 @@ function wireEvents() {
     state.overviewEnd = '';
     try {
       await refreshOverviewForPeriod();
+    } catch (err) {
+      toast(err.message, true);
+    }
+  });
+
+  document.querySelectorAll('[data-weekday-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.weekdayMetric = btn.dataset.weekdayMode;
+      renderOverviewAnalytics();
+    });
+  });
+
+  $('overview-goal-select')?.addEventListener('change', async (e) => {
+    const val = Number(e.target.value || 8000);
+    if (!Number.isFinite(val) || val <= 0) return;
+    if (state.overview?.analytics) {
+      state.overview.analytics.monthly_goal_brl = val;
+      renderOverviewAnalytics();
+    }
+    try {
+      await api('/admin/overview/goal', {
+        method: 'PATCH',
+        body: JSON.stringify({ monthly_goal_brl: val }),
+      });
+      toast(`Meta atualizada para ${formatMoney(val)}.`);
     } catch (err) {
       toast(err.message, true);
     }

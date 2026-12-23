@@ -159,6 +159,10 @@ class UpdateGoogleCalendarRequest(BaseModel):
     calendar_id: str = Field(min_length=1, max_length=255)
 
 
+class UpdateMonthlyGoalRequest(BaseModel):
+    monthly_goal_brl: float = Field(gt=0, le=1000000)
+
+
 def _slugify_service_id(name: str) -> str:
     normalized = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode("ascii")
     slug = re.sub(r"[^a-z0-9]+", "_", normalized.lower()).strip("_")
@@ -783,11 +787,17 @@ async def admin_overview(
     period_end_iso = period_end.isoformat()
     period_confirmed = 0
     period_revenue = 0.0
+    period_items: list[tuple[date, float]] = []
     for appt in confirmed_appts:
         appt_day = str(appt.get("start_iso") or "")[:10]
         if period_start_iso <= appt_day <= period_end_iso:
+            price = float(appt.get("total_price") or 0.0)
             period_confirmed += 1
-            period_revenue += float(appt.get("total_price") or 0.0)
+            period_revenue += price
+            try:
+                period_items.append((date.fromisoformat(appt_day), price))
+            except ValueError:
+                pass
 
     # Fetch manual Google Calendar events covering both the selected period and today/upcoming
     fetch_start = min(period_start, today)
@@ -811,8 +821,13 @@ async def admin_overview(
         if ev_day == today_prefix:
             manual_today += 1
         if period_start_iso <= ev_day <= period_end_iso:
+            price = float(est["price"])
             period_confirmed += 1
-            period_revenue += float(est["price"])
+            period_revenue += price
+            try:
+                period_items.append((date.fromisoformat(ev_day), price))
+            except ValueError:
+                pass
         if ev_start_iso >= upcoming_cutoff:
             upcoming.append(
                 {
@@ -833,6 +848,94 @@ async def admin_overview(
     stats["projected_revenue"] = round(period_revenue, 2)
     upcoming.sort(key=lambda x: x["start_iso"])
 
+    # --- Spike 2: Movimento por Dia da Semana ---
+    dow_short = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"]
+    dow_full = ["Segunda-feira", "Terça-feira", "Quarta-feira", "Quinta-feira", "Sexta-feira", "Sábado", "Domingo"]
+    dow_counts = [0] * 7
+    dow_revenues = [0.0] * 7
+    for item_day, item_price in period_items:
+        wd = item_day.weekday()
+        dow_counts[wd] += 1
+        dow_revenues[wd] += item_price
+
+    weekday_indices = list(range(6)) + ([6] if dow_counts[6] > 0 else [])
+    weekday_stats = [
+        {
+            "weekday": wd,
+            "label": dow_short[wd],
+            "full_label": dow_full[wd],
+            "count": dow_counts[wd],
+            "revenue": round(dow_revenues[wd], 2),
+        }
+        for wd in weekday_indices
+    ]
+
+    # --- Spike 3: Evolução do Faturamento por Semana (ou dia se período <= 7 dias) ---
+    total_days = (period_end - period_start).days + 1
+    weekly_buckets: list[tuple[str, date, date]] = []
+    if total_days <= 7:
+        for offset in range(total_days):
+            d = period_start + timedelta(days=offset)
+            weekly_buckets.append((f"{dow_short[d.weekday()]} {d.strftime('%d')}", d, d))
+    elif total_days <= 31:
+        # Clean 4-week breakdown for any standard month (28-31 days)
+        w1_end = min(period_start + timedelta(days=6), period_end)
+        w2_start = min(period_start + timedelta(days=7), period_end)
+        w2_end = min(period_start + timedelta(days=13), period_end)
+        w3_start = min(period_start + timedelta(days=14), period_end)
+        w3_end = min(period_start + timedelta(days=20), period_end)
+        w4_start = min(period_start + timedelta(days=21), period_end)
+        candidates = [
+            ("Sem 1", period_start, w1_end),
+            ("Sem 2", w2_start, w2_end),
+            ("Sem 3", w3_start, w3_end),
+            ("Sem 4", w4_start, period_end),
+        ]
+        seen_starts: set[date] = set()
+        for lbl, b_start, b_end in candidates:
+            if b_start <= b_end and b_start not in seen_starts:
+                seen_starts.add(b_start)
+                weekly_buckets.append((lbl, b_start, b_end))
+    else:
+        cursor = period_start
+        idx = 1
+        while cursor <= period_end:
+            b_end = min(cursor + timedelta(days=6), period_end)
+            weekly_buckets.append((f"Sem {idx}", cursor, b_end))
+            cursor = b_end + timedelta(days=1)
+            idx += 1
+
+    weekly_stats = []
+    for lbl, b_start, b_end in weekly_buckets:
+        b_count = 0
+        b_rev = 0.0
+        for item_day, item_price in period_items:
+            if b_start <= item_day <= b_end:
+                b_count += 1
+                b_rev += item_price
+        if b_start == b_end:
+            range_str = b_start.strftime("%d/%m")
+        elif b_start.month == b_end.month:
+            range_str = f"{b_start.strftime('%d')}–{b_end.strftime('%d/%m')}"
+        else:
+            range_str = f"{b_start.strftime('%d/%m')}–{b_end.strftime('%d/%m')}"
+        weekly_stats.append(
+            {
+                "label": lbl,
+                "range": range_str,
+                "count": b_count,
+                "revenue": round(b_rev, 2),
+            }
+        )
+
+    saved_goal_raw = db.get_studio_settings().get("monthly_goal_brl")
+    try:
+        monthly_goal_brl = float(saved_goal_raw) if saved_goal_raw else 8000.0
+    except (TypeError, ValueError):
+        monthly_goal_brl = 8000.0
+
+    avg_ticket = round(period_revenue / period_confirmed, 2) if period_confirmed > 0 else 0.0
+
     return {
         "now_iso": now_local.isoformat(),
         "timezone": settings.timezone,
@@ -841,6 +944,12 @@ async def admin_overview(
             "end": period_end_iso,
         },
         "stats": stats,
+        "analytics": {
+            "weekdays": weekday_stats,
+            "weekly": weekly_stats,
+            "avg_ticket": avg_ticket,
+            "monthly_goal_brl": round(monthly_goal_brl, 2),
+        },
         "upcoming_appointments": upcoming[:8],
         "integrations": {
             "gemini_configured": bool(settings.gemini_api_key),
@@ -1001,6 +1110,13 @@ async def update_studio_settings(body: UpdateStudioRequest) -> dict[str, Any]:
     db.save_studio_settings(persisted)
     settings.reminder_hours_before = int(STUDIO_INFO["reminder_hours_before"])
     return {"status": "updated", "catalog": _catalog_payload()}
+
+
+@app.patch("/admin/overview/goal", dependencies=[Depends(require_admin_key)])
+async def update_monthly_goal(body: UpdateMonthlyGoalRequest) -> dict[str, Any]:
+    goal_val = round(float(body.monthly_goal_brl), 2)
+    db.save_studio_settings({"monthly_goal_brl": goal_val})
+    return {"status": "updated", "monthly_goal_brl": goal_val}
 
 
 @app.patch("/admin/integrations/google-calendar", dependencies=[Depends(require_admin_key)])
