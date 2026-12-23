@@ -417,6 +417,8 @@ def test_manual_calendar_events_revenue_in_overview_and_daily_agenda(tmp_path, m
 
     # 1. Hybrid parser unit checks
     assert estimate_manual_event_revenue("Ana - Progressiva R$ 220,00")["price"] == 220.0
+    assert estimate_manual_event_revenue("Sabrina progressiva 160,00")["price"] == 160.0
+    assert estimate_manual_event_revenue("Adriana ret de raiz 20,00")["price"] == 20.0
     assert estimate_manual_event_revenue("Carla - Escova + Hidratação")["price"] == 115.0
     assert estimate_manual_event_revenue("Júlia - Progressiva sem formol")["price"] == 140.0
     assert estimate_manual_event_revenue("[BLOQUEIO] Médico")["is_service_event"] is False
@@ -470,11 +472,20 @@ def test_manual_calendar_events_revenue_in_overview_and_daily_agenda(tmp_path, m
     headers = {"x-api-key": main.settings.admin_api_key}
     ov = client.get("/admin/overview", headers=headers)
     assert ov.status_code == 200
-    stats = ov.json()["stats"]
+    payload = ov.json()
+    assert payload["period"]["start"] == today.replace(day=1).isoformat()
+    stats = payload["stats"]
     # 75 (bot) + 200 (manual explicit) + 130 (manual catalog Fibra de Vidro) = 405.00; Dentista ignored
     assert stats["today_appointments"] == 3
     assert stats["confirmed_appointments"] == 3
     assert stats["projected_revenue"] == 405.0
+
+    # Custom date filter excluding today returns 0 for that empty range
+    empty_day = (today + timedelta(days=20)).isoformat()
+    ov_empty = client.get(f"/admin/overview?start={empty_day}&end={empty_day}", headers=headers)
+    assert ov_empty.status_code == 200
+    assert ov_empty.json()["stats"]["confirmed_appointments"] == 0
+    assert ov_empty.json()["stats"]["projected_revenue"] == 0.0
 
     msg = build_daily_owner_agenda_message(main.settings, test_db, calendar=main.calendar_service, target_date=today)
     assert "R$ 405,00" in msg

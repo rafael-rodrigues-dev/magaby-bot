@@ -119,17 +119,28 @@
             <article class="kpi-card">
               <div class="kpi-label">Confirmados</div>
               <div id="kpi-confirmed" class="kpi-value">0</div>
-              <div class="kpi-meta">total em aberto no studio</div>
+              <div id="kpi-confirmed-meta" class="kpi-meta">no período selecionado</div>
             </article>
             <article class="kpi-card">
-              <div class="kpi-label">Receita prevista</div>
+              <div class="kpi-label">Faturamento</div>
               <div id="kpi-revenue" class="kpi-value">R$ 0,00</div>
-              <div class="kpi-meta">somando confirmados</div>
+              <div id="kpi-revenue-meta" class="kpi-meta">no período selecionado</div>
             </article>
-            <article class="kpi-card kpi-alert">
-              <div class="kpi-label">Atendimento humano</div>
-              <div id="kpi-handoff" class="kpi-value">0</div>
-              <div class="kpi-meta">conversas com IA pausada</div>
+            <article class="kpi-card kpi-filter-card">
+              <div class="kpi-filter-head">
+                <div class="kpi-label">Período</div>
+                <button type="button" id="overview-period-reset" class="link-btn kpi-reset-btn">Mês atual</button>
+              </div>
+              <div class="kpi-date-inputs">
+                <label class="kpi-date-field">
+                  <span>De</span>
+                  <input id="overview-start-date" type="date" aria-label="Data inicial do período" />
+                </label>
+                <label class="kpi-date-field">
+                  <span>Até</span>
+                  <input id="overview-end-date" type="date" aria-label="Data final do período" />
+                </label>
+              </div>
             </article>
           </div>
 

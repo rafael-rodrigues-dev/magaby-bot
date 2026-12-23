@@ -1,4 +1,5 @@
 import base64
+import calendar as py_calendar
 import logging
 import re
 import unicodedata
@@ -749,24 +750,51 @@ async def send_owner_agenda_now() -> dict[str, bool]:
 
 
 @app.get("/admin/overview", dependencies=[Depends(require_admin_key)])
-async def admin_overview() -> dict[str, Any]:
+async def admin_overview(
+    start: str | None = Query(default=None, description="Data inicial YYYY-MM-DD (padrão: 1º dia do mês atual)"),
+    end: str | None = Query(default=None, description="Data final YYYY-MM-DD (padrão: último dia do mês atual)"),
+) -> dict[str, Any]:
     now_local = datetime.now(settings.tz)
-    today_prefix = now_local.strftime("%Y-%m-%d")
+    today = now_local.date()
+    today_prefix = today.isoformat()
+
+    last_day = py_calendar.monthrange(today.year, today.month)[1]
+    default_start = today.replace(day=1)
+    default_end = today.replace(day=last_day)
+
+    try:
+        period_start = date.fromisoformat(start) if start else default_start
+        period_end = date.fromisoformat(end) if end else default_end
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Datas inválidas. Use o formato YYYY-MM-DD.") from exc
+
+    if period_end < period_start:
+        raise HTTPException(status_code=400, detail="A data final deve ser maior ou igual à data inicial.")
+
     stats = db.get_dashboard_stats(today_prefix=today_prefix)
 
-    confirmed_appts = db.list_appointments(status="confirmed", limit=300)
+    confirmed_appts = db.list_appointments(status="confirmed", limit=500)
     seen_event_ids = {str(a.get("calendar_event_id") or "") for a in confirmed_appts}
     upcoming_cutoff = (now_local - timedelta(hours=4)).isoformat()
     upcoming = [appt for appt in confirmed_appts if appt["start_iso"] >= upcoming_cutoff]
 
-    # Include manual Google Calendar service events (from start of current month through +45 days)
-    month_start = now_local.date().replace(day=1)
-    range_end = now_local.date() + timedelta(days=45)
+    # Compute bot appointments strictly within [period_start, period_end]
+    period_start_iso = period_start.isoformat()
+    period_end_iso = period_end.isoformat()
+    period_confirmed = 0
+    period_revenue = 0.0
+    for appt in confirmed_appts:
+        appt_day = str(appt.get("start_iso") or "")[:10]
+        if period_start_iso <= appt_day <= period_end_iso:
+            period_confirmed += 1
+            period_revenue += float(appt.get("total_price") or 0.0)
+
+    # Fetch manual Google Calendar events covering both the selected period and today/upcoming
+    fetch_start = min(period_start, today)
+    fetch_end = max(period_end, today + timedelta(days=14))
     manual_today = 0
-    manual_confirmed = 0
-    manual_revenue = 0.0
     try:
-        cal_events = calendar_service.list_events(month_start, range_end)
+        cal_events = calendar_service.list_events(fetch_start, fetch_end)
     except Exception:
         logger.exception("Erro ao ler eventos manuais do Google Agenda para o overview")
         cal_events = []
@@ -778,11 +806,13 @@ async def admin_overview() -> dict[str, Any]:
         est = estimate_manual_event_revenue(ev.get("summary", ""), ev.get("description", ""))
         if not est["is_service_event"]:
             continue
-        manual_confirmed += 1
-        manual_revenue += float(est["price"])
         ev_start_iso = str(ev.get("start_iso") or "")
-        if ev_start_iso.startswith(today_prefix):
+        ev_day = ev_start_iso[:10]
+        if ev_day == today_prefix:
             manual_today += 1
+        if period_start_iso <= ev_day <= period_end_iso:
+            period_confirmed += 1
+            period_revenue += float(est["price"])
         if ev_start_iso >= upcoming_cutoff:
             upcoming.append(
                 {
@@ -799,13 +829,17 @@ async def admin_overview() -> dict[str, Any]:
             )
 
     stats["today_appointments"] = int(stats["today_appointments"]) + manual_today
-    stats["confirmed_appointments"] = int(stats["confirmed_appointments"]) + manual_confirmed
-    stats["projected_revenue"] = round(float(stats["projected_revenue"]) + manual_revenue, 2)
+    stats["confirmed_appointments"] = period_confirmed
+    stats["projected_revenue"] = round(period_revenue, 2)
     upcoming.sort(key=lambda x: x["start_iso"])
 
     return {
         "now_iso": now_local.isoformat(),
         "timezone": settings.timezone,
+        "period": {
+            "start": period_start_iso,
+            "end": period_end_iso,
+        },
         "stats": stats,
         "upcoming_appointments": upcoming[:8],
         "integrations": {

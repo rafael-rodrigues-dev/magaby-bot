@@ -389,21 +389,25 @@ def estimate_manual_event_revenue(summary: str, description: str = "") -> dict:
     if not combined_raw:
         return {"is_service_event": False, "price": 0.0, "services": [], "source": "none"}
 
-    # 1. Explicit currency value (requires R$ or 'reais'/'real' to avoid matching times/phones)
+    # 1. Explicit currency value: 'R$ 150', '150 reais', or Brazilian decimal '160,00'
     explicit_price: float | None = None
-    price_match = re.search(
-        r"(?:r\$\s*(\d{1,5}(?:[.,]\d{1,2})?)|\b(\d{1,5}(?:[.,]\d{1,2})?)\s*(?:reais|real)\b)",
+    price_matches = re.findall(
+        r"(?:r\$\s*(\d{1,5}(?:[.,]\d{1,2})?)|\b(\d{1,5}(?:[.,]\d{1,2})?)\s*(?:reais|real)\b|\b(\d{1,5},\d{2})\b)",
         combined_raw,
         flags=re.IGNORECASE,
     )
-    if price_match:
-        num_raw = (price_match.group(1) or price_match.group(2) or "").replace(",", ".")
-        try:
-            parsed = float(num_raw)
-            if parsed > 0:
-                explicit_price = round(parsed, 2)
-        except ValueError:
-            explicit_price = None
+    if price_matches:
+        total_explicit = 0.0
+        for g1, g2, g3 in price_matches:
+            num_raw = (g1 or g2 or g3 or "").replace(",", ".")
+            try:
+                parsed = float(num_raw)
+                if parsed > 0:
+                    total_explicit += parsed
+            except ValueError:
+                continue
+        if total_explicit > 0:
+            explicit_price = round(total_explicit, 2)
 
     # 2. Match catalog services longest-term-first without double-counting overlapping substrings
     norm_text = _normalize_text(combined_raw)

@@ -40,6 +40,8 @@ const state = {
   serviceTab: 'cabelo',
   simAttachment: null,
   deferredInstallPrompt: null,
+  overviewStart: '',
+  overviewEnd: '',
 };
 
 const VIEW_META = {
@@ -203,9 +205,23 @@ function closeMobileInboxThread() {
   $('inbox-layout')?.classList.remove('is-thread-open');
 }
 
+function buildOverviewUrl() {
+  const params = new URLSearchParams();
+  if (state.overviewStart) params.set('start', state.overviewStart);
+  if (state.overviewEnd) params.set('end', state.overviewEnd);
+  const qs = params.toString();
+  return qs ? `/admin/overview?${qs}` : '/admin/overview';
+}
+
+async function refreshOverviewForPeriod() {
+  const overview = await api(buildOverviewUrl());
+  state.overview = overview;
+  renderOverview();
+}
+
 async function bootstrapDashboard() {
   const [overview, contacts, appointments] = await Promise.all([
-    api('/admin/overview'),
+    api(buildOverviewUrl()),
     api('/admin/contacts/summary'),
     api('/admin/appointments'),
   ]);
@@ -262,14 +278,34 @@ function populateCatalogControls() {
     .join('');
 }
 
+function formatShortBrDate(isoDate) {
+  if (!isoDate || !isoDate.includes('-')) return isoDate || '';
+  const [, m, d] = isoDate.split('-');
+  return `${d}/${m}`;
+}
+
 function renderOverview() {
   if (!state.overview) return;
-  const { stats, upcoming_appointments: upcoming, integrations, catalog } = state.overview;
+  const { stats, upcoming_appointments: upcoming, integrations, catalog, period } = state.overview;
 
   $('kpi-today').textContent = stats.today_appointments;
   $('kpi-confirmed').textContent = stats.confirmed_appointments;
   $('kpi-revenue').textContent = formatMoney(stats.projected_revenue);
-  $('kpi-handoff').textContent = stats.handoff_count;
+
+  if (period?.start && period?.end) {
+    state.overviewStart = period.start;
+    state.overviewEnd = period.end;
+    const startInput = $('overview-start-date');
+    const endInput = $('overview-end-date');
+    if (startInput && startInput.value !== period.start) startInput.value = period.start;
+    if (endInput && endInput.value !== period.end) endInput.value = period.end;
+    const rangeLabel = `de ${formatShortBrDate(period.start)} a ${formatShortBrDate(period.end)}`;
+    const confMeta = $('kpi-confirmed-meta');
+    const revMeta = $('kpi-revenue-meta');
+    if (confMeta) confMeta.textContent = rangeLabel;
+    if (revMeta) revMeta.textContent = rangeLabel;
+  }
+
   $('overview-updated').textContent = `Atualizado em ${formatDateTime(state.overview.now_iso)}`;
 
   const upcomingEl = $('overview-upcoming');
@@ -1378,6 +1414,34 @@ function wireEvents() {
   $('quick-book-btn').addEventListener('click', () => openBookModal());
   $('new-service-btn').addEventListener('click', () => openServiceModal());
   $('edit-studio-btn').addEventListener('click', () => openStudioModal());
+
+  const handleOverviewPeriodChange = async () => {
+    const s = $('overview-start-date')?.value || '';
+    const e = $('overview-end-date')?.value || '';
+    if (!s || !e) return;
+    if (e < s) {
+      toast('A data final deve ser maior ou igual à data inicial.', true);
+      return;
+    }
+    state.overviewStart = s;
+    state.overviewEnd = e;
+    try {
+      await refreshOverviewForPeriod();
+    } catch (err) {
+      toast(err.message, true);
+    }
+  };
+  $('overview-start-date')?.addEventListener('change', handleOverviewPeriodChange);
+  $('overview-end-date')?.addEventListener('change', handleOverviewPeriodChange);
+  $('overview-period-reset')?.addEventListener('click', async () => {
+    state.overviewStart = '';
+    state.overviewEnd = '';
+    try {
+      await refreshOverviewForPeriod();
+    } catch (err) {
+      toast(err.message, true);
+    }
+  });
   $('overview-install-btn')?.addEventListener('click', openInstallAppModal);
   $('sidebar-install-btn')?.addEventListener('click', openInstallAppModal);
   $('install-banner-dismiss')?.addEventListener('click', () => {
